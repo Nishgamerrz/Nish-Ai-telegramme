@@ -7,16 +7,16 @@ Only this Telegram repository is changed; website chat is not modified.
 ## Start on Suga
 
 Node **22.13+**, latest Node 22 patch recommended; one long-running container/replica.
-Provision a writable **persistent volume** at `/data` and set the required settings:
+For durable local storage, provision a writable **persistent volume** at `/data`. Set the bot settings below; owner and storage configuration are optional for ordinary chat:
 
 | Variable | Purpose / where it comes from | Secret? |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | Your BotFather bot token | Yes |
 | `TEMPAICHAT_API_TOKEN` | Your exact configured Nish/Pages upstream token, not an OpenAI key | Yes |
 | `TEMPAICHAT_API_URL` | Your HTTPS Nish endpoint; example in `.env.example` | No |
-| `BOT_CHAT_PASSWORD` | Independent operator-chosen employee/chat password | Yes |
-| `BOT_OWNER_PASSWORD` | Different operator-only owner bootstrap password | Yes |
-| `BUSINESS_DB_PATH` | Absolute SQLite filename on your mounted volume | No |
+| `BOT_CHAT_PASSWORD` | Employee/chat password; alias `CHAT_KEY` | Yes |
+| `BOT_OWNER_PASSWORD` | Optional independent owner bootstrap password | Yes |
+| `BUSINESS_DB_PATH` | Optional absolute SQLite filename; alias `SQLITE_PATH` | No |
 | `BUSINESS_ID` | Stable business identity, default `default` | No |
 | `BUSINESS_TIMEZONE` | IANA timezone, e.g. `Asia/Kolkata`; default UTC | No |
 
@@ -27,14 +27,14 @@ chat, repository files or logs. Mark secret settings Sensitive in Suga.
 Build/check: `npm ci && npm run lint && npm run build && npm test`.
 Container start command: **`npm start`**. No separate runtime worker or new GitHub
 workflow/cron is needed. `GET /health` reports local process health, not provider uptime.
-The bot now **fails closed** without durable password configuration. API-only mode
+The bot requires a nonempty chat password. Missing/unsafe owner configuration disables owner access, not ordinary chat. Without usable storage, chat uses clearly labeled temporary memory. API-only mode
 (`npm run start:api`) instead needs only the upstream and direct-API settings.
 
 **Business URLs and Google Docs are optional.** Leave both arrays empty. Ordinary AI
 chat, reminders, memory and manual workflows work without websites, Google credentials,
 OpenAI, a planner or image services. Unconfigured optional features explain what's
 missing; `/agent` falls back to Nish chat/tools when the optional planner is absent. A working upstream Nish credential is still
-required for ordinary AI chat, and a mounted volume/passwords for bot startup.
+required for ordinary AI chat, along with the chat password.
 
 ## Owner and employees
 
@@ -93,9 +93,10 @@ executor and must not be taken as proof that a payment/task was saved.
   also return validated PNG. Unsupported formats/scanned PDFs fail clearly.
 
 No claim of universal file parsing, verified financial website integration, free AI,
-unlimited storage, unrestricted autonomy or always-on operation. There is **no storage
-failover**: secondary database configuration is rejected, and full storage rejects new
-writes and alerts a bound owner where possible. See the guide for limits and retention.
+unlimited storage, unrestricted autonomy or always-on operation. Storage order is **Suga/local SQLite → configured PostgreSQL databases → temporary memory**.
+Use `/storage` after login to inspect the mode. Temporary changes are lost on restart.
+Unverifiable startup stores disable durable writes and owner access to protect existing data.
+See the guide for limits, supported URL names and recovery requirements.
 
 ## Scheduling and status
 
@@ -133,7 +134,7 @@ and changes to a bound business identity fail startup. Configure the new indepen
 owner password, then bind the owner. Old ID allowlist env variables are ignored.
 Do not expect old shared-source employee permissions to remain: sources are owner-only.
 Business data, reminders, schedules, confirmations, auth sessions and delivery receipts
-are durable; temporary text-file workspaces remain bounded RAM context.
+survive restart only when a durable checkpoint succeeds; file workspaces remain RAM context.
 
 Tests cover scoped durable sessions, approvals, all ten workflows, confirmation replay,
 restart behavior, cooldown/delivery idempotence, full-store failure and owner alerts,
@@ -144,10 +145,9 @@ website changes, live OpenAI/Google/Suga probes, or new workflows are included.
 ### Troubleshooting: restart loops or stuck replies
 
 Startup logs now show **allowlisted issue codes**, never raw error bodies or variable
-values. `MISSING_BOT_CHAT_PASSWORD`, `MISSING_BOT_OWNER_PASSWORD` and
-`MISSING_BUSINESS_DB_PATH` mean those required settings were not configured after
-upgrade. `STORAGE_DIRECTORY_UNAVAILABLE` means the volume/parent directory must be
-mounted and writable; the bot does not silently switch to insecure/ephemeral storage.
+values. `MISSING_BOT_CHAT_PASSWORD` means neither chat-password setting is configured.
+Owner password and storage paths are optional. `STORAGE_DIRECTORY_UNAVAILABLE` warns
+that the local tier needs attention; use `/storage` to check fallback or temporary mode.
 `TELEGRAM_AUTH` with401 indicates Telegram rejected authentication; an unknown status
 can be a connection failure. `HTTP_LISTENER`, `TELEGRAM_WEBHOOK`, and
 `TELEGRAM_POLLING` distinguish later startup phases. Review only the safe issue codes;
@@ -173,3 +173,5 @@ search handoffs tell the model to use upstream `search_web` rather than losing t
 recovery hint. This does not repair an unavailable upstream search provider, bypass
 credentials/rate limits, add a full browser, or make private/redirected/oversized pages
 accessible. Check `/providers` and the configured upstream deployment when tools fail.
+
+Final Telegram replies replace the Thinking status with `Thought for N seconds` (or minutes/seconds). This is elapsed wall time, not hidden reasoning.

@@ -2,11 +2,10 @@
 
 ## Deployment and environment
 
-Use `npm start` on one Node 22.13+ long-running Suga container with a persistent
-writable volume. `/data/nish-business.sqlite` is a **configured local SQLite file**;
+Use `npm start` on one Node 22.13+ long-running Suga container. A persistent
+writable volume is recommended for the first storage tier. `/data/nish-business.sqlite` is a **configured local SQLite file**;
 the application creates/migrates its tables there, not an external managed database.
-Setting an env path does not provision/mount a volume. An unwritable/missing parent
-fails startup. A path on ephemeral container storage is not durable across replacement.
+Setting an env path does not provision/mount a volume. An unwritable/missing parent makes the local tier unavailable. A path on ephemeral container storage is not durable across replacement.
 Use encrypted/restricted storage and operator-managed backups where required.
 
 Required bot secrets and sources are explained in [README](../README.md). All env
@@ -20,9 +19,9 @@ environment (locally, use `node --env-file=.env src/apiIndex.js`).
 | `TELEGRAM_BOT_TOKEN` | Required for bot | BotFather; **secret** |
 | `TEMPAICHAT_API_URL` | Default Nish endpoint in example | Your upstream deployment URL; public setting |
 | `TEMPAICHAT_API_TOKEN` | Required, exact nonempty <=4096 non-whitespace Pages token; no invented minimum32 | Your Pages/Nish configuration; **secret** |
-| `BOT_CHAT_PASSWORD` | Required for bot, not reused as any other credential | Operator chosen; **secret** |
-| `BOT_OWNER_PASSWORD` | Required distinct owner bootstrap password | Operator chosen; **secret** |
-| `BUSINESS_DB_PATH` | Required absolute path on mounted volume | Operator; path not secret |
+| `BOT_CHAT_PASSWORD` | Required nonempty for bot; alias CHAT_KEY; independent credential recommended | Operator chosen; **secret** |
+| `BOT_OWNER_PASSWORD` | Optional independent owner bootstrap password; missing/reused disables owner access | Operator chosen; **secret** |
+| `BUSINESS_DB_PATH` | Optional absolute path on mounted volume; alias SQLITE_PATH | Operator; path not secret |
 | `BUSINESS_ID` | Stable identity, `default`; one business per DB | Operator; not secret |
 | `BUSINESS_TIMEZONE` | IANA timezone, UTC default | Operator; not secret |
 | `BUSINESS_SOURCE_URLS` | Optional JSON array, `[]` | Owner-approved public HTTPS URLs; not credentials |
@@ -59,7 +58,7 @@ environment (locally, use `node --env-file=.env src/apiIndex.js`).
 | `RECENT_MESSAGE_WINDOW` | Legacy parsed setting16 (4–60); effective history remains hard-bounded to8 turns/16k chars | Compatibility only; not secret |
 | `OWNER_TELEGRAM_IDS`, `VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS` | Deprecated, ignored; **do not set IDs in env** | Runtime membership replaces these |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Ignored legacy setting, no tunnel launched | Remove it; if left configured it is **secret** |
-| `BUSINESS_SECONDARY_DB_PATH`, `DATABASE_SECONDARY_URL`, `DATABASE_URL`, numbered `DATABASE_URL_N` | Unsupported in business mode; fail startup rather than imply failover | Do not set; DB URLs would be **secrets** |
+| `DATABASE_URL`, numbered `DATABASE_URL_N` / `DATABASE_URLN`, `POSTGRES_URL`, `POSTGRESQL_URL` | Optional PostgreSQL failover, max five unique URLs in numeric lexical variable-name order | Operator; **secrets** |
 
 No URLs/Docs/OpenAI settings are needed for normal chat, reminders or manual business
 workflows. `/watch` without sources explains that monitoring is not configured;
@@ -213,11 +212,31 @@ before resending. Minimal inbound dedup metadata survives /forgetbusiness until
 expiry so replay cannot recreate deleted data. SQL queries
 are parameterized, business identity is bound to the DB, and sources remain bounded.
 
-There is **no configured secondary implementation**. Secondary path/URL settings or
-legacy database URLs in business mode fail startup: no data moves and no failover is
-claimed. Full/failed writes reject visibly; a bound owner receives a throttled safe
-storage warning when possible. If storage is already inaccessible or Telegram fails,
-the alert may not arrive. Quotas fail closed; they do not create additional databases.
+Storage order is **Suga/local SQLite → configured PostgreSQL databases → temporary memory**.
+The working database is RAM SQLite; persistence is a bounded whole-state checkpoint,
+not SQL replication/sharding. Use exactly one writer/replica. Checkpoints cap at8MiB,
+10000 rows/table; local SQLite caps at16MiB and requires16MiB free reserve.
+Unchanged state skips writes; saves serialize with a bounded queue. Large snapshots
+still cost CPU/RAM: monitor actual plan limits; no zero-crash/CPU guarantee is possible.
+
+At startup every configured tier must be readable to establish authority. The highest
+revision wins; conflicting equal revisions or an inaccessible tier cause isolated,
+clearly labeled temporary memory with owner access disabled and no durable overwrites.
+Restore connectivity and restart to recover existing records. Temporary changes are
+not automatically merged with durable records. Runtime failed/full tiers fall through
+in order; if all fail, recent changes remain temporary. Revision conflicts stop durable
+writes. Recovery to an earlier tier happens on a later changed-state save, not busy polling.
+`/storage` reports mode/configured/unverified tiers without credentials.
+
+PostgreSQL needs permission to create/use public.nish_checkpoints. Connections are
+limited to one per database, with5s connection/query/server-statement timeouts and10s
+idle expiry. TLS certificate verification is default; explicit URL `sslmode=disable`
+opts out (trusted private networks only). URL certificate flags are not supported.
+Other database engines, secondary-path env names and unrelated existing database
+schemas are not imported. No live database compatibility/load test was performed.
+Deletion attempts purge older tier copies after a new checkpoint; failed cleanup is
+marked and retried on subsequent saves/restarts. Offline copies/backups are not secure
+erasure. Keep all configured stores connected during migrations and deletions.
 
 Stop and back up the file before upgrade. Existing legacy personal records are retained;
 CREATE IF NOT EXISTS migrations introduce durable auth, workflows, confirmations,
