@@ -1,7 +1,7 @@
 {
   "name": "nish-ai-telegramme",
   "version": "2.0.0",
-  "description": "Zero-database, zero-storage Node.js Telegram bot for Nish AI Chat with live SSE streaming, tool status updates, chat & file reading, and file creation/delivery.",
+  "description": "Node.js Telegram bot with optional PostgreSQL memory for Nish AI Chat with live SSE streaming, tool status updates, chat & file reading, and file creation/delivery.",
   "private": true,
   "type": "module",
   "main": "src/index.js",
@@ -13,5 +13,11 @@
     "lint": "node scripts/lint.js",
     "build": "node scripts/build.js",
     "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
   }
 }

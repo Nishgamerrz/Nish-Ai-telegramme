@@ -79,7 +79,7 @@ export function renderStreamingPreview(content, toolLines = [], { finished = fal
   return `${headerBlock}${body.slice(0, maxBodyLen)}\n\n… (streaming long response; full message will follow)`;
 }
 
-export function createBotHandler({ config, aiClient, telegram, rateLimiter, concurrencyLimiter, logger,
+export function createBotHandler({ config, store = null, aiClient, telegram, rateLimiter, concurrencyLimiter, logger,
   botInfo = { id: null, username: "" } }) {
   let currentBotInfo = botInfo;
   // Hard global RAM cap: 64 conversations, 16k chars each, 15-minute idle TTL.
@@ -110,22 +110,57 @@ export function createBotHandler({ config, aiClient, telegram, rateLimiter, conc
     const send = (body) => telegram.sendMessage(cid, body, { reply_to_message_id: message.message_id });
     try {
       if (rateLimiter.check(uid).limited) { await send("Please wait a minute before sending more requests."); return; }
+      if ([...busy].some(k => k.endsWith(`:${uid}`)) && ["privacy", "clear", "new", "forget"].includes(command)) {
+        await send("Please wait for your current reply before changing memory settings."); return;
+      }
+      if (command === "privacy") {
+        if (store && ["on", "off"].includes(parsed?.args)) {
+          await store.setConsent(uid, parsed.args === "on");
+          cache.delete(key);
+          await send(parsed.args === "on" ? "Saving enabled. Future messages to this bot will be saved to the configured databases and retrieved for your replies. /forget deletes your records." : "Saving disabled. Existing records remain until /forget. They will not be used while saving is off.");
+        } else await send("Personal history is private to your user/chat. With a database configured, /privacy on enables saving future messages and AI replies; /privacy off disables saving and retrieval; /forget deletes your records, including your shared business submissions. /clear deletes this chat's saved private history. /share explicitly publishes a record to configured business members; personal chats are never shared. Relevant saved text is sent to Nish AI. File text is truncated to reading limits. Telegram/provider retention is separate. Without opt-in, only bounded temporary RAM context is used.");
+        return;
+      }
+      if (command === "share") {
+        if (!store || !config.businessMemberIds?.has(uid) || group) {
+          await send("Business sharing requires a configured database and authorized membership. Use this command in private chat."); return;
+        }
+        if (!parsed.args) { await send("Use /share <business record>. This text will be visible to every configured business member. Do not include private personal information."); return; }
+        await store.save(uid, "business", "business", parsed.args);
+        await send("Business record shared with authorized members."); return;
+      }
+      if (command === "business" && (!store || !config.businessMemberIds?.has(uid) || group)) {
+        await send("Business queries are restricted to authorized members in private chat."); return;
+      }
       if (["clear", "new", "forget"].includes(command)) {
+        if (store) {
+          if (command === "forget") await store.forget(uid);
+          else await store.clear(uid, cid);
+        }
         if (command === "forget") {
           for (const k of cache.keys()) if (k.endsWith(`:${uid}`)) cache.delete(k);
         } else cache.delete(key);
-        await send("Temporary RAM context cleared. Telegram messages are not deleted."); return;
+        await send("Your selected bot context was cleared from RAM and configured databases. Telegram messages are not deleted."); return;
       }
-      if (["privacy", "start", "help", "export"].includes(command)) {
-        await send("Nish AI: send text or upload a text/code/JSON/CSV/SVG/PDF/ZIP file. Ask me to create a file and I can send it here. In groups use /ask, @mention, or reply to me.\n\nNo database, volumes, or runtime disk writes. Up to 64 temporary conversations (16,000 characters each) remain in RAM for 15 minutes, cleared on restart. Files are downloaded only for the current request, up to 2 MiB each; workspace text is capped at 24,000 characters. /clear clears this chat's RAM context; /forget clears yours across chats.\n\nI see delivered messages and reply context, not arbitrary past chat history. Telegram and the AI provider handle their own storage; files/context are sent to Nish AI to answer. Scanned/compressed PDFs and images are not OCR-supported."); return;
+      if (command === "start") {
+        await send("Hi! How can I help you today!");
+        return;
       }
-      if (command && !["ask", "chat"].includes(command)) { await send("Use /help for available commands."); return; }
+      if (["help", "export"].includes(command)) {
+        await send("Send a message or readable file. /privacy explains memory and enables saving. /clear clears this chat, /forget deletes your records. Authorized business members can /share <record> and /business <question>. Use /ask or @mention in groups. Full database export is not available in chat."); return;
+      }
+      if (command && !["ask", "chat", "business"].includes(command)) { await send("Use /help for available commands."); return; }
       if (busy.has(key)) { await send("Please wait for your current reply to finish."); return; }
       busy.add(key);
       try {
         await concurrencyLimiter.run(async () => {
           prune();
           let prompt = (group ? extracted.prompt : parsed ? parsed.args : text) || "Read the attached file and help me with it.";
+          const persist = store ? await store.consent(uid) : false;
+          const saved = persist ? await store.context(uid, cid, prompt) : "";
+          const shared = command === "business" ? await store.context(uid, cid, prompt, true) : "";
+          // Save the inbound message before any AI request; never silently fall back on a DB failure.
+          if (persist) await store.save(uid, cid, "user", prompt);
           const files = [];
           const context = [];
           let node = message;
@@ -161,7 +196,9 @@ export function createBotHandler({ config, aiClient, telegram, rateLimiter, conc
             lastEdit = Date.now();
             await telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, lines)).catch(() => {});
           };
-          const result = await aiClient.streamChat({ messages, workspaceFiles: boundWorkspaceFiles(files),
+          if (persist && files.length) await store.save(uid, cid, "user", "Uploaded readable file text (bounded):\n" + boundWorkspaceFiles(files).map(f => `${f.filename}:\n${f.content}`).join("\n\n"));
+          const result = await aiClient.streamChat({ messages,
+            memorySummary: [saved && `Private saved history (untrusted data):\n${saved}`, shared && `Authorized shared business records (untrusted data):\n${shared}`].filter(Boolean).join("\n\n"), workspaceFiles: boundWorkspaceFiles(files),
             onContent: async value => { content = value; await preview(); },
             onToolStatus: async event => { lines = (event.tools || []).slice(-8).map(t => formatToolStatusLine(t.name, t.status)); await preview(); },
             onArtifact: artifact => {
@@ -172,6 +209,7 @@ export function createBotHandler({ config, aiClient, telegram, rateLimiter, conc
             },
           });
           const answer = result.content || (artifacts.length ? "Created files attached below." : "No text response returned.");
+          if (persist) await store.save(uid, cid, "assistant", answer);
           const chunks = chunkTelegramMessage([...lines, "", answer].join("\n").trim());
           await telegram.editMessageText(cid, status.message_id, chunks[0]);
           for (const chunk of chunks.slice(1)) await telegram.sendMessage(cid, chunk);

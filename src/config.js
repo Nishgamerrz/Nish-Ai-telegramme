@@ -1,3 +1,4 @@
+import { databaseUrls } from "./memoryStore.js";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -100,6 +101,8 @@ export function loadConfig(env = process.env) {
   }
 
   return Object.freeze({
+    databaseUrls: databaseUrls(env),
+    businessMemberIds: parseOwnerIds(env.BUSINESS_MEMBER_IDS),
     telegramBotToken,
     telegramApiBase: String(env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, ""),
     telegramMode: modeRaw,
