@@ -63,6 +63,6 @@ test('bot public page tool handoffs use bounded reader and preserve exact callId
 test('startup diagnostics identify missing config and mounts without exposing values or raw exceptions',async()=>{
  const {startupDiagnostics}=await import('../src/startupDiagnostics.js');
  const issues=startupDiagnostics({TELEGRAM_BOT_TOKEN:'fake-secret-bot',TEMPAICHAT_API_TOKEN:'fake-secret-provider',BUSINESS_DB_PATH:'/definitely-not-a-mounted-nish-volume/data.sqlite'},{message:'fake-secret-bot raw diagnostic',startupStage:'TELEGRAM_AUTH',status:401});
- assert.ok(issues.some(x=>x.code==='MISSING_BOT_OWNER_PASSWORD'));assert.ok(issues.some(x=>x.code==='STORAGE_DIRECTORY_UNAVAILABLE'));assert.ok(issues.some(x=>x.code==='TELEGRAM_AUTH'&&x.status===401));assert.doesNotMatch(JSON.stringify(issues),/fake-secret|raw diagnostic|definitely-not/);
+ assert.equal(issues.some(x=>x.code==='MISSING_BOT_OWNER_PASSWORD'),false);assert.ok(issues.some(x=>x.code==='STORAGE_DIRECTORY_UNAVAILABLE'));assert.ok(issues.some(x=>x.code==='TELEGRAM_AUTH'&&x.status===401));assert.doesNotMatch(JSON.stringify(issues),/fake-secret|raw diagnostic|definitely-not/);
  assert.equal(startupDiagnostics({}, {startupStage:'arbitrary-secret'})[0].code,'MISSING_TELEGRAM_BOT_TOKEN');
 });

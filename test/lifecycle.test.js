@@ -121,7 +121,7 @@ it('automatically enables the internal CLI without extra env while preserving us
   } finally {await app.shutdown();}
 });
 it('production bot startup fails closed without durable password configuration',async()=>{
- await assert.rejects(()=>startApplication({TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider'},{telegramFactory:()=>({}),aiFactory:()=>({})}),/BUSINESS_DB_PATH/);
+ await assert.rejects(()=>startApplication({TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider'},{telegramFactory:()=>({}),aiFactory:()=>({})}),/BOT_CHAT_PASSWORD/);
 });
 it('stalled visible progress times out even if upstream never finishes; /cancel frees the slot',async()=>{
  const {createBotHandler}=await import('../src/bot.js');const {createUserRateLimiter,createConcurrencyLimiter}=await import('../src/rateLimiter.js');

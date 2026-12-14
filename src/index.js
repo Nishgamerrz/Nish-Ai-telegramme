@@ -24,6 +24,7 @@ const BOT_COMMANDS = [
 
 export async function startApplication(env = process.env, { telegramFactory = createTelegramClient, aiFactory = createNishAiClient, serverFactory = createAppServer, businessFactory = createBusiness } = {}) {
   loadDotEnvFile();
+  env={...env,BOT_CHAT_PASSWORD:env.BOT_CHAT_PASSWORD||env.CHAT_KEY};
   const config = loadConfig(env);
 
   const logger = createLogger({
@@ -45,6 +46,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     ].filter(Boolean),
   });
 
+  if([config.apiToken,config.telegramBotToken,config.clientApiToken,env.OPENAI_API_KEY].filter(Boolean).includes(env.BOT_CHAT_PASSWORD))logger.warn("Chat password reuses a service credential. Startup is allowed, but use a separate password to avoid exposing a provider credential in Telegram.");
   let business;
   const providers=createProviderRegistry({env});
   const providerFetch=observedFetch(fetch,providers,'nish',()=>business?.pause());
@@ -63,7 +65,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
 
   const media=createMediaProviders({env,registry:providers,onCooldown:()=>business?.pause()});
   try{business=await businessFactory({env,telegram,providers,media});}catch(error){error.startupStage='BUSINESS_INITIALIZATION';throw error;}
-  if(!business)throw new Error("Bot startup requires BUSINESS_DB_PATH, BOT_CHAT_PASSWORD and BOT_OWNER_PASSWORD; API-only mode uses npm run start:api");
+  if(!business)throw new Error("Bot startup requires BOT_CHAT_PASSWORD (or CHAT_KEY); storage and owner password are optional");
 
   let appServer, poller, botHandler;
   let startupStage='BOT_INITIALIZATION';
@@ -122,7 +124,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     }
 
     appServer = serverFactory({
-      config:{...config,businessStorage:Boolean(business)},
+      config:{...config,businessStorage:Boolean(business),storageStatus:()=>business.storageMode||'memory'},
       botHandler,
       statelessApi,
       logger,

@@ -29,6 +29,8 @@ for (const relPath of requiredFiles) {
 // Verify all primary ESM modules import cleanly without side effects
 await import("../src/config.js");
 await import("../src/business.js");
+await import("../src/tieredStorage.js");
+await import("../src/startupDiagnostics.js");
 await import("../src/businessAuth.js");
 await import("../src/businessWorkflows.js");
 await import("../src/providers.js");

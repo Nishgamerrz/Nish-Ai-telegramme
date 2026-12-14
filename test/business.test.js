@@ -33,7 +33,7 @@ test('source checks obey durable two-hour sleep; reminders are not paused',async
  try{await call('ownerlogin','owner-pass');await call('watch');await app.tick();assert.equal(reads,1);await call('sleep');now+=3600000;await app.tick();assert.equal(reads,1);now+=3600001;await app.tick();assert.equal(reads,2);}finally{await app.close();}
 }));
 test('business settings fail closed; private Docs credential only goes to configured Google endpoint',async()=>{
- await assert.rejects(()=>createBusiness({env:{BOT_OWNER_PASSWORD:'owner-pass',BOT_CHAT_PASSWORD:'x'},telegram:{}}));
+ const temporary=await createBusiness({env:{BOT_CHAT_PASSWORD:'x'},telegram:{}});assert.equal(temporary.storageMode,'memory');await temporary.close();
  assert.throws(()=>createBusinessReader({GOOGLE_DOCS_IDS:'["invalid"]'}));
  let request;const adapter=createBusinessReader({GOOGLE_DOCS_IDS:'["abcdefghijklmno"]',GOOGLE_DOCS_ACCESS_TOKEN:'fake-oauth'},{get:async(...a)=>{request=a;return JSON.stringify({body:{content:[{paragraph:{elements:[{textRun:{content:'Sales 25'}}]}}]}});}});
  assert.match(await adapter.read(adapter.urls[0]),/Sales 25/);assert.equal(request[1].googleDocsAccessToken,'fake-oauth');
@@ -118,10 +118,13 @@ test('ten permission-aware workflows, confirmation replay protection and durable
  await call('login','employee-pass',2);await call('workflow','list',2);assert.match(reply,/task/);assert.doesNotMatch(reply,/invoice-1/);
  }finally{await app.close();}
 }));
-test('explicit unimplemented secondary-store configuration fails closed before moving any data',async()=>fixture(async path=>{
- await assert.rejects(()=>createBusiness({env:{BUSINESS_DB_PATH:path,BUSINESS_SECONDARY_DB_PATH:path+'.secondary',BOT_CHAT_PASSWORD:'employee',BOT_OWNER_PASSWORD:'owner'},telegram:{}}),/unsupported/);
- await assert.rejects(()=>createBusiness({env:{BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'same',BOT_OWNER_PASSWORD:'same'},telegram:{}}));
-}));
+test('missing or reused owner password does not block chat startup or grant owner rights',async()=>{
+ for(const owner of [undefined,'x']){
+ const app=await createBusiness({env:{BOT_CHAT_PASSWORD:'x',BOT_OWNER_PASSWORD:owner,TEMPAICHAT_API_TOKEN:'x'},telegram:{}});let reply;
+ try{await app.handle({message:msg(),command:'login',args:'x',text:'/login x',send:async s=>{reply=s;}});assert.match(reply,/Unlocked/);
+ await app.handle({message:msg(),command:'ownerreport',text:'/ownerreport',send:async s=>{reply=s;}});assert.match(reply,/failed/);
+ }finally{await app.close();}}
+});
 test('untrusted model plans cannot elevate an employee; owner sleep and image jobs require confirmation',async()=>fixture(async path=>{
  let now=Date.UTC(2026,11,14),reply='',action='sleep',generated=0,reads=0;
  const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass',BUSINESS_SOURCE_URLS:'["https://example.com/sales"]',BUSINESS_CHECK_MINUTES:'5'};
@@ -138,7 +141,7 @@ test('untrusted model plans cannot elevate an employee; owner sleep and image jo
  action='image';await call('agent','Draw a blue logo');assert.match(reply,/Proposed image/);assert.equal(generated,0);await confirm();now+=300001;await app.tick();assert.equal(generated,1);await app.tick();assert.equal(generated,1);
  }finally{await app.close();}
 }));
-test('full storage fails closed, does not claim failover, and alerts the bound owner',async()=>fixture(async path=>{
+test('full local storage falls back to clearly labelled memory when no database exists',async()=>fixture(async path=>{
  const {DatabaseSync}=await import('node:sqlite');const notices=[];let reply='';
  const app=await createBusiness({env:{BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass'},telegram:{sendMessage:async(...a)=>notices.push(a)}});
  const call=(command,args='')=>app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
@@ -147,7 +150,7 @@ test('full storage fails closed, does not claim failover, and alerts the bound o
  await call('ownerlogin','owner-pass');filler=new DatabaseSync(path);filler.exec('PRAGMA max_page_count=4096; CREATE TABLE test_filler(data BLOB)');
  for(const size of [131072,1024,32]){for(let i=0;i<20000;i++){try{filler.prepare('INSERT INTO test_filler VALUES(zeroblob(?))').run(size);}catch{break;}}}
  for(let i=0;i<10&&!notices.length;i++)await call('remember','x'.repeat(1500));
- assert.match(reply,/failed/);assert.ok(notices.some(x=>/no failover was performed/i.test(x[1])));
+ assert.match(reply,/Temporary memory only/);assert.equal(app.storageMode,'memory');
  }finally{filler?.close();await app.close();}
 }));
 test('production bot works without business URLs, Docs, planner or vision; ordinary chat stays gated and usable',async()=>fixture(async path=>{
@@ -185,3 +188,15 @@ test('new users get a password entry UI and can unlock with plain password witho
  assert.equal(await call('How can you help?'),false);
  }finally{await app.close();}
 }));
+test('chat-only production startup accepts a short chat key without owner or disk and shows elapsed thinking',async()=>{
+ const {startApplication}=await import('../src/index.js');let handler,last='',calls=0;
+ const env={TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider',CHAT_KEY:'x',TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/webhook',TELEGRAM_WEBHOOK_SECRET:'fake_webhook'};
+ const app=await startApplication(env,{
+ telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},sendMessage:async(id,text)=>{last=text;return{message_id:1};},editMessageText:async(id,mid,text)=>{last=text;}}),
+ aiFactory:()=>({streamChat:async()=>{calls++;return{content:'Working answer'};}}),serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
+ });
+ const update=text=>handler.handleUpdate({message:{...msg(),text}});
+ try{await update('/login x');assert.match(last,/Unlocked/);assert.match(last,/Temporary memory only/);await update('hello');assert.equal(calls,1);assert.match(last,/Thought for \d+ second/);assert.match(last,/Working answer/);assert.doesNotMatch(last,/Thinking…/);
+ await update('/ownerlogin');assert.match(last,/Owner access is disabled/);
+ }finally{await app.shutdown();}
+});
