@@ -1,11 +1,11 @@
 # Nish AI Telegram bot
 
 Lightweight Node.js bot using native `fetch` and SSE streaming with Nish AI.
-**Optional external PostgreSQL memory; no runtime writes of chat/files to the bot container disk.**
+**Optional PostgreSQL memory, or SQLite on an explicitly configured persistent data volume.**
 
 ## Run / Suga setup
 
-Use Node 22. Set the following environment variables as **Sensitive** in Suga:
+Use Node 22.13+ (latest Node 22 patch recommended). Set the following environment variables as **Sensitive** in Suga:
 
 - `TELEGRAM_BOT_TOKEN`: bot token from BotFather
 - `TEMPAICHAT_API_TOKEN`: fresh token matching the Nish AI API
@@ -21,12 +21,69 @@ npm start
 ```
 
 On Suga, connect this repository, use `npm run build` and `npm start`.
-Use one Node service, external managed PostgreSQL if desired, and no bot storage volume. A reasonable
+Use one Node service. Use external managed PostgreSQL or mount a persistent volume as described below. A reasonable
 starting allocation is 0.1 CPU and 128–256 MiB RAM, subject to your plan's shared
 limits. `HOST=0.0.0.0`; honor Suga's `PORT`. Health: `GET /health`.
 Polling is the default and needs no incoming Telegram webhook URL. For webhooks,
 set `TELEGRAM_MODE=webhook`, `TELEGRAM_WEBHOOK_URL=https://your-host/telegram/webhook`
 and a strong `TELEGRAM_WEBHOOK_SECRET`. Keep exactly one bot replica.
+
+## No PostgreSQL? Use your assigned data volume
+
+Backend selection is explicit:
+1. Any configured `DATABASE_URL` / numbered URL → PostgreSQL.
+2. No PostgreSQL URLs + `DATA_VOLUME_PATH` set → SQLite on that directory.
+3. Neither configured → temporary RAM context only (no durable saving).
+
+In Suga, attach the assigned persistent volume to the bot service and note its
+**actual mount path**. If you mount it at `/data`, set:
+
+```env
+DATA_VOLUME_PATH=/data
+VOLUME_MAX_MB=64
+MAX_CONCURRENT_CHATS=1
+AI_TOTAL_TIMEOUT_MS=90000
+```
+
+`/data` is an example, not an auto-detected Suga path. The directory must already
+exist and be writable; a bad/missing configured directory fails startup instead
+of silently saving to ephemeral disk. Remove **all** PostgreSQL URL variables to
+select volume mode. A configured-but-failing PostgreSQL service does not silently
+switch to a separate local history. No automatic migration between backends.
+
+The file `nish-memory.sqlite` contains consent, saved chat text, bounded readable
+upload text, and explicit business submissions. Files/photos/PDF binaries and
+created-file bytes are still processed transiently, not archived. Each user runs
+`/privacy on` to save future conversations, just as with PostgreSQL. Existing
+privacy, isolation, /clear, /forget and business membership rules still apply.
+SQLite is an embedded local database: no external database URL/server is needed.
+
+`VOLUME_MAX_MB` (8–1024, default 64) caps the SQLite main database, **not the entire
+mounted volume**. Leave at least twice that amount plus other application/platform
+headroom: SQLite rollback journals can temporarily use additional space. At the
+cap or on disk-full errors, new saves fail visibly—old records are not silently
+pruned. `/clear` and `/forget` free pages for reuse (the file may not shrink).
+Increase the limit only after confirming volume capacity. No finite volume can
+save everything forever. Back up this volume securely (stop the service for a
+file-copy backup); user data is not encrypted by this application. SQLite file
+permissions are restricted to the service user. Keep a single replica and use a
+volume filesystem supporting SQLite file locks. Node's built-in SQLite may emit
+an experimental-feature warning on Node 22; it is not itself a crash.
+
+Local volume tests cover actual writes/reopen, isolation, deletion, storage cap
+and page reuse. Suga mounting and live production traffic have not been tested.
+
+## Replies stuck on “Thinking…”
+
+AI errors/timeouts now edit the original status message instead of leaving it
+stuck and sending only a separate error. A reply deadline also aborts stalled AI
+work and ignores late callbacks, releasing the per-chat slot. If the final Telegram
+edit fails, the answer is sent as a new message. Use `AI_TOTAL_TIMEOUT_MS=90000`
+for a 90-second AI deadline (default 180 seconds); Telegram delivery itself can
+add its own request timeout/backoff. Telegram outages can still prevent editing
+or sending an error, and this cannot repair already-stale historical status
+messages. Report logs/time of a failing request if it recurs; no claim is made that
+all possible upstream/network failures are eliminated.
 
 ## Optional persistent PostgreSQL memory
 
@@ -109,7 +166,7 @@ have not been tested here. Tests use an in-memory PostgreSQL emulator and mock f
 Without database opt-in, context remains temporary RAM only. A bounded cache holds
 at most 64 isolated user/chat conversations, up to 8 messages / 16,000 characters
 each, expiring after 15 minutes idle (cleanup every minute), eviction or restart.
-File buffers are never cached. With opt-in, bounded database context supplements
+File buffers are never cached. With opt-in, bounded PostgreSQL or volume context supplements
 recent RAM turns. `/start` is simply “Hi! How can I help you today!”; `/privacy`
 provides the storage disclosure and consent controls.
 
@@ -121,7 +178,8 @@ reasoning, raw tool arguments/results, upstream error bodies or credentials are
 intentionally sent to Telegram/logs. Logs go to stdout only (Suga controls their
 retention). Telegram and the AI provider have their own storage/privacy policies;
 this is **not** a promise that Telegram, providers, images, builds or platform logs
-consume zero storage. The application writes no user data or files to Suga disk.
+consume zero storage. Only explicitly configured volume mode stores user text on
+Suga disk; attachments and generated binaries are not written to disk.
 
 API: `POST https://nishproductions.pages.dev/nishaichat/api/`, bearer auth,
 SSE content/tool/artifact events with checkpoint/reset/continuation support.

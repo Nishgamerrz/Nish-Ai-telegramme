@@ -36,3 +36,18 @@ it('forwards workspace, handles read_file handoff, and receives artifacts throug
   assert.equal(bodies[1].clientToolResults[0].content, 'file contents');
   assert.equal(artifacts[0].filename, 'answer.txt');
 });
+
+it('returns after terminal done even if upstream leaves the SSE connection open', async () => {
+  let cancelled = false;
+  const client = createNishAiClient({ apiUrl: 'https://example.test', apiToken: 'fake',
+    totalTimeoutMs: 500,
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"content","delta":"finished"}\n\ndata: {"type":"done"}\n\n'));
+      }, cancel() { cancelled = true; },
+    }), { headers: { 'content-type': 'text/event-stream' } }),
+  });
+  const result = await client.streamChat({ messages: [{ role: 'user', content: 'hello' }] });
+  assert.equal(result.content, 'finished');
+  assert.equal(cancelled, true);
+});
