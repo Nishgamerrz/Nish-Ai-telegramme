@@ -1,3 +1,10 @@
+> **Optional persistent business mode:** [setup, env and limitations](docs/BUSINESS_MODE.md).
+> Includes password-gated private chat, durable reminders/notes/records, source change
+> monitoring and a two-hour cooldown. Requires a mounted volume. The RAM-only
+> descriptions below apply to default bot mode, not opt-in business mode.
+> PDF text uploads and generated SVG-to-PNG delivery are now supported by the bot;
+> image understanding and universal file parsing are not.
+
 # Nish AI Telegram: RAM-only bot and restricted Virtual CLI
 
 **New:** [Stateless trusted-client Node API](docs/STATELESS_API.md), including exact

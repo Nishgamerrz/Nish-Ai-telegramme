@@ -1,3 +1,4 @@
+import { createBusiness } from './business.js';
 import { createStatelessApi } from "./statelessApi.js";
 import { createWorkspaces, createSessions } from "./workspace.js";
 import { createVirtualCli } from "./virtualCli.js";
@@ -24,6 +25,8 @@ export async function startApplication(env = process.env, { telegramFactory = cr
 
   const logger = createLogger({
     secrets: [
+      env.GOOGLE_DOCS_ACCESS_TOKEN,
+      env.BOT_CHAT_PASSWORD,
       config.telegramBotToken,
       config.apiToken,
       config.clientApiToken,
@@ -47,6 +50,8 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     logger,
   });
 
+  const business=await createBusiness({env,telegram});
+
   const aiClient = aiFactory({
     apiUrl: config.apiUrl,
     apiToken: config.apiToken,
@@ -66,8 +71,8 @@ export async function startApplication(env = process.env, { telegramFactory = cr
 
   const botHandler = createBotHandler({
     config,
-    workspaces, sessions, virtualCli,
-    secrets:[config.telegramBotToken, config.apiToken, config.virtualCliToken, env.CLOUDFLARE_TUNNEL_TOKEN].filter(Boolean),
+    workspaces, sessions, virtualCli, business,
+    secrets:[env.GOOGLE_DOCS_ACCESS_TOKEN, env.BOT_CHAT_PASSWORD, config.telegramBotToken, config.apiToken, config.virtualCliToken, env.CLOUDFLARE_TUNNEL_TOKEN].filter(Boolean),
     aiClient,
     telegram,
     rateLimiter,
@@ -101,7 +106,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     }
 
     appServer = serverFactory({
-      config,
+      config:{...config,businessStorage:Boolean(business)},
       botHandler,
       statelessApi,
       logger,
@@ -126,6 +131,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
       await poller.start();
     }
 
+    business?.start();
     let shuttingDown = false;
     async function shutdown(signalName = "SIGTERM") {
       if (shuttingDown) return;
@@ -133,6 +139,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
       logger.info("Graceful shutdown initiated", { signal: signalName });
       botHandler.close();
       statelessApi.close();
+      await business?.close();
       try {
         if (poller) {
           await poller.stop();
@@ -154,6 +161,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
   } catch {
     botHandler.close();
     statelessApi.close();
+    await business?.close();
     await appServer?.close().catch(() => {});
     throw new Error("Bot startup failed; check configuration and outbound service access");
   }

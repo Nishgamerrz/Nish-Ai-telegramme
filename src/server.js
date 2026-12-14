@@ -64,7 +64,7 @@ export function createAppServer({
     }
 
     if (method === "GET" && (pathname === "/" || pathname === "/health" || pathname === "/healthz")) {
-      sendJson(res, 200, { ok: true, service: "nish-ai-telegramme", mode: config.telegramMode, storage: "memory-only" });
+      sendJson(res, 200, { ok: true, service: "nish-ai-telegramme", mode: config.telegramMode, storage: config.businessStorage ? "bounded-sqlite-and-memory" : "memory-only" });
       return;
     }
 

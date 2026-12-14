@@ -124,3 +124,13 @@ it('optional membership restrictions still apply with a generated startup creden
 it('public page policy rejects attachment downloads even with text content type',async()=>{
   await assert.rejects(()=>restrictedGet('https://example.test',{hosts:new Set(['example.test']),resolve:async()=>[{address:'8.8.8.8'}],rejectDownloads:true,transport:mockTransport({headers:{'content-disposition':'attachment; filename=payload.txt'}})}));
 });
+it('scopes Google Docs runtime authorization to the fixed endpoint and never follows redirects',async()=>{
+ const resolve=async()=>[{address:'8.8.8.8'}];let options;
+ const common={resolve,googleDocsAccessToken:'fake-docs-token',hosts:new Set(['docs.googleapis.com','example.test']),transport:mockTransport({capture:o=>{options=o;}})};
+ await assert.rejects(()=>restrictedGet('https://example.test/v1/documents/abcdefghijk',common));
+ await assert.rejects(()=>restrictedGet('https://docs.googleapis.com/other',common));
+ assert.equal(options,undefined);
+ await restrictedGet('https://docs.googleapis.com/v1/documents/abcdefghijk',common);
+ assert.equal(options.headers.Authorization,'Bearer fake-docs-token');
+ await assert.rejects(()=>restrictedGet('https://docs.googleapis.com/v1/documents/abcdefghijk',{...common,transport:mockTransport({status:302})}));
+});

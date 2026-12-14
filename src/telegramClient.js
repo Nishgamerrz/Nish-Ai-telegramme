@@ -237,6 +237,7 @@ export function createTelegramClient({
     setMyCommands: (commands, opts) => callApi("setMyCommands", { commands }, opts),
     sendChatAction: (chatId, action = "typing", opts) =>
       callApi("sendChatAction", { chat_id: chatId, action }, { ...opts, maxRetries: 0 }),
+    deleteMessage: (chatId, messageId) => callApi("deleteMessage", {chat_id:chatId,message_id:messageId}),
     sendMessage: (chatId, text, extra = {}, opts) =>
       callApi(
         "sendMessage",
