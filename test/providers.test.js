@@ -54,3 +54,15 @@ test('DOCX parsing extracts real main document text and rejects non-office ZIP f
 test('configured short credentials and passwords are redacted without artificial provider key minimums',()=>{
  const lines=[];const logger=createLogger({secrets:['abc','owner-private'],sink:{log:x=>lines.push(x)}});logger.info('abc owner-private',{password:'never print',value:'abc'});assert.doesNotMatch(lines.join(''),/abc|owner-private|never print/);
 });
+test('bot public page tool handoffs use bounded reader and preserve exact callId',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let round=0,last;
+ const stream=events=>new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
+ const client=createNishAiClient({apiUrl:'https://example.test',apiToken:'fake',publicReader:async()=> 'Readable public source',fetchImpl:async(url,o)=>{last=JSON.parse(o.body);return ++round===1?stream([{type:'handoff',continuation:[],calls:[{id:'display',callId:'call_page',name:'fetch_url_markdown',args:{url:'https://example.com/page'}}]}]):stream([{type:'content',delta:'Read the page.'},{type:'done'}]);}});
+ await client.streamChat({messages:[{role:'user',content:'Read this page'}]});assert.equal(last.clientToolResults[0].id,'call_page');assert.equal(last.clientToolResults[0].ok,true);assert.match(last.clientToolResults[0].content,/Readable/);
+});
+test('startup diagnostics identify missing config and mounts without exposing values or raw exceptions',async()=>{
+ const {startupDiagnostics}=await import('../src/startupDiagnostics.js');
+ const issues=startupDiagnostics({TELEGRAM_BOT_TOKEN:'fake-secret-bot',TEMPAICHAT_API_TOKEN:'fake-secret-provider',BUSINESS_DB_PATH:'/definitely-not-a-mounted-nish-volume/data.sqlite'},{message:'fake-secret-bot raw diagnostic',startupStage:'TELEGRAM_AUTH',status:401});
+ assert.ok(issues.some(x=>x.code==='MISSING_BOT_OWNER_PASSWORD'));assert.ok(issues.some(x=>x.code==='STORAGE_DIRECTORY_UNAVAILABLE'));assert.ok(issues.some(x=>x.code==='TELEGRAM_AUTH'&&x.status===401));assert.doesNotMatch(JSON.stringify(issues),/fake-secret|raw diagnostic|definitely-not/);
+ assert.equal(startupDiagnostics({}, {startupStage:'arbitrary-secret'})[0].code,'MISSING_TELEGRAM_BOT_TOKEN');
+});

@@ -221,7 +221,7 @@ the alert may not arrive. Quotas fail closed; they do not create additional data
 
 Stop and back up the file before upgrade. Existing legacy personal records are retained;
 CREATE IF NOT EXISTS migrations introduce durable auth, workflows, confirmations,
-schedules and receipts, with user_version2. Future versions and changing a bound
+schedules and receipts, with user_version3. Future versions and changing a bound
 business ID require operator migration rather than mixing tenants. Old env ID lists
 are ignored. Passwords/access tokens are not stored in records or logs. SQLite is not
 a cryptographic encrypted vault; file access and backups must be protected. Deleted
@@ -266,3 +266,24 @@ SQLite fixtures removed afterward, mocked providers/Telegram/Google and generate
 PDF/DOCX/images. The stateless API regression suite remains intact. No live customer
 contact, provider billing, Google access, Suga storage/egress/load or website change
 was tested. Node22 SQLite experimental warnings are expected, not raw user diagnostics.
+
+### Reply and login recovery update
+
+The Telegram bot now opens a ForceReply password prompt for unauthenticated private
+users. Prompts persist for5min, are capped at1000, store no password, and accept the
+next plain-text message as a password attempt. `/login` and `/ownerlogin` without
+arguments open the appropriate prompt; explicit commands remain supported. Actual
+password input bypasses redaction only inside the authentication comparison, never
+inside model context. Successful auth clears the prompt. Schema version3 adds this
+idempotent table migration. Telegram offers no masked password field; deletion remains
+best-effort. A still-valid session intentionally skips prompting; use `/logout` to lock.
+
+Reply admission now rejects excess concurrent work rather than queuing up to4 turns.
+Use `/cancel` for your own active reply. Telegram transport operations are bounded
+(5s API timeout where supported,10s hard wrapper), previews are single-flight and
+nonblocking to SSE, visible-progress inactivity is capped at45s, and the full admitted
+turn at90s, even with a larger legacy AI_TOTAL_TIMEOUT_MS. Failure can mean a timeout
+message itself cannot be delivered, but a dead transport must not hold chat admission
+forever. Platform outages and provider-side tool failures still require operator checks.
+Startup issues are static codes/messages with a safe phase and observed HTTP status,
+not raw exception text or credentials; see README troubleshooting.

@@ -4,12 +4,16 @@ export function createBusinessAuth({db,env,now}){
  const secrets=Object.entries(env).filter(([key])=>!['BOT_CHAT_PASSWORD','BOT_OWNER_PASSWORD'].includes(key)&&/(TOKEN|SECRET|API_KEY|DATABASE_URL|PASSWORD)$/.test(key)).map(([,value])=>value).filter(Boolean);
  if([env.BOT_CHAT_PASSWORD,env.BOT_OWNER_PASSWORD].some(p=>typeof p!=='string'||!p.trim()||p!==p.trim()||p.length>4096)||!env.BOT_OWNER_PASSWORD||env.BOT_OWNER_PASSWORD===env.BOT_CHAT_PASSWORD||[env.BOT_CHAT_PASSWORD,env.BOT_OWNER_PASSWORD].some(p=>secrets.includes(p)))throw new Error('Distinct bot and owner passwords are required');
  db.exec(`CREATE TABLE IF NOT EXISTS members(scope TEXT PRIMARY KEY,role TEXT NOT NULL,approved INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS password_prompts(scope TEXT PRIMARY KEY,expires INTEGER NOT NULL,owner INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS auth_sessions(scope TEXT PRIMARY KEY,expires INTEGER NOT NULL,version TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS login_attempts(scope TEXT PRIMARY KEY,count INTEGER NOT NULL,until INTEGER NOT NULL);`);
  const version=hash(env.BOT_CHAT_PASSWORD+'\0'+env.BOT_OWNER_PASSWORD);
  function member(scope){return db.prepare('SELECT * FROM members WHERE scope=?').get(scope);}
  return {
   member,
+  pending(scope){return db.prepare('SELECT owner FROM password_prompts WHERE scope=? AND expires>?').get(scope,now());},
+  prompt(scope,owner=false){if(db.prepare('SELECT count(*) n FROM password_prompts').get().n>=1000)db.prepare('DELETE FROM password_prompts WHERE expires<=?').run(now());if(db.prepare('SELECT count(*) n FROM password_prompts').get().n>=1000)throw new Error('Login busy');db.prepare('INSERT OR REPLACE INTO password_prompts VALUES(?,?,?)').run(scope,now()+300000,owner?1:0);},
+  clearPrompt(scope){db.prepare('DELETE FROM password_prompts WHERE scope=?').run(scope);},
   cleanup(){db.prepare('DELETE FROM auth_sessions WHERE expires<=? OR version!=?').run(now(),version);db.prepare('DELETE FROM login_attempts WHERE until<=?').run(now());},
   authenticated(scope){return Boolean(db.prepare('SELECT 1 FROM auth_sessions WHERE scope=? AND expires>? AND version=?').get(scope,now(),version));},
   owner(scope){return member(scope)?.role==='owner';},

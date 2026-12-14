@@ -175,3 +175,13 @@ test('inbound Telegram update claims suppress replay across restart without stor
  assert.equal(await app.claimUpdate(123,'1:1'),true);assert.equal(await app.claimUpdate(123,'1:1'),false);await app.close();
  app=await createBusiness({env,telegram:{}});try{assert.equal(await app.claimUpdate(123,'1:1'),false);assert.equal(await app.claimUpdate(124,'1:1'),true);}finally{await app.close();}
 }));
+test('new users get a password entry UI and can unlock with plain password without leaking it to chat',async()=>fixture(async path=>{
+ const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass'};let body,extra,deleted=0;
+ const app=await createBusiness({env,telegram:{deleteMessage:async()=>{deleted++;}}});
+ const call=(text,command,args='')=>app.handle({message:msg(),text:command?text:'[REDACTED]',rawText:text,command,args,send:async(b,o)=>{body=b;extra=o;}});
+ try{
+ await call('hello');assert.match(body,/enter the bot password/);assert.equal(extra.reply_markup.force_reply,true);
+ await call('employee-pass');assert.match(body,/Unlocked/);assert.equal(deleted,1);
+ assert.equal(await call('How can you help?'),false);
+ }finally{await app.close();}
+}));
