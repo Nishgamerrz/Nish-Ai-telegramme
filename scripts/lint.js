@@ -24,7 +24,7 @@ const errors = [];
 
 const FORBIDDEN_PATTERNS = [
   { regex: /\b(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdirSync|mkdtemp)\s*\(/,
-    reason: "Runtime and tests may not write user data to disk." },
+    reason: "Only opt-in business SQLite and its isolated test fixtures may persist data." },
   {
     regex: /child_process[\s\S]{0,120}\bcurl\b/i,
     reason: "Do not invoke curl via subprocess; use native fetch.",
@@ -46,6 +46,8 @@ for (const file of files) {
   if (rel !== "scripts/lint.js") {
     const source = readFileSync(file, "utf8");
     for (const rule of FORBIDDEN_PATTERNS) {
+      // Explicit user opt-in replaced RAM-only policy for business mode; fixture cleans its temp DB.
+      if (rel === "test/business.test.js" && rule.reason.startsWith("Only opt-in")) continue;
       if (rule.regex.test(source)) {
         errors.push(`Policy violation in ${rel}: ${rule.reason}`);
       }

@@ -28,6 +28,9 @@ for (const relPath of requiredFiles) {
 
 // Verify all primary ESM modules import cleanly without side effects
 await import("../src/config.js");
+await import("../src/business.js");
+await import("../src/businessSources.js");
+await import("../src/richFiles.js");
 await import("../src/logger.js");
 await import("../src/sse.js");
 await import("../src/nishAiClient.js");
