@@ -37,7 +37,7 @@ export function createUserRateLimiter({ maxPerMinute = 10, nowFn = Date.now } = 
     };
   }
 
-  return { check };
+  return { check, clear() { buckets.clear(); } };
 }
 
 export function createConcurrencyLimiter({ maxConcurrent = 4 } = {}) {
@@ -52,15 +52,13 @@ export function createConcurrencyLimiter({ maxConcurrent = 4 } = {}) {
         throw err;
       }
       await new Promise((resolve) => waiting.push(resolve));
-    }
-
-    active += 1;
+    } else active += 1;
     try {
       return await task();
     } finally {
-      active -= 1;
       const next = waiting.shift();
       if (next) next();
+      else active -= 1;
     }
   }
 

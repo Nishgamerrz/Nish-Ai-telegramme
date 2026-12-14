@@ -41,6 +41,7 @@ export function createPollingRunner({
       logger?.info("Telegram long-polling started", { pollTimeoutSec });
       while (!signal.aborted) {
         try {
+          if (inFlightUpdates.size >= 32) { await Promise.race(inFlightUpdates); continue; }
           const updates = await telegram.getUpdates(
             { offset, timeout: pollTimeoutSec },
             { signal }
@@ -54,7 +55,7 @@ export function createPollingRunner({
               }
               const p = Promise.resolve(botHandler.handleUpdate(update))
                 .catch((err) => {
-                  logger?.error("Error handling polled update", { error: err });
+                  logger?.error("Error handling polled update", { status:Number(err?.status) || 0 });
                 })
                 .finally(() => {
                   inFlightUpdates.delete(p);
@@ -69,7 +70,7 @@ export function createPollingRunner({
           logger?.warn("Telegram getUpdates failed; backing off", {
             attempt: consecutiveErrors,
             backoffMs,
-            error: err,
+            status: Number(err?.status) || 0,
           });
           await waitMs(backoffMs, signal);
         }
@@ -87,10 +88,13 @@ export function createPollingRunner({
       loopPromise = null;
     }
     if (inFlightUpdates.size > 0) {
-      await Promise.race([
-        Promise.allSettled([...inFlightUpdates]),
-        new Promise((resolve) => setTimeout(resolve, drainTimeoutMs)),
-      ]);
+      let timer;
+      try {
+        await Promise.race([
+          Promise.allSettled([...inFlightUpdates]),
+          new Promise(resolve => { timer = setTimeout(resolve, drainTimeoutMs); }),
+        ]);
+      } finally { clearTimeout(timer); }
     }
   }
 

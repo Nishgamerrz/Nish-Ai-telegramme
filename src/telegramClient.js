@@ -106,6 +106,7 @@ export function createTelegramClient({
       try {
         const response = await fetchImpl(`${baseUrl}/${method}`, {
           method: "POST",
+          redirect: "error",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
@@ -135,6 +136,9 @@ export function createTelegramClient({
         }
 
         throw new TelegramApiError(method, status, "Request rejected", retryAfter);
+      } catch (err) {
+        if (err instanceof TelegramApiError) throw err;
+        throw new TelegramApiError(method, 0, "Network request failed or timed out");
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onCallerAbort);
@@ -144,6 +148,9 @@ export function createTelegramClient({
   }
 
   async function sendDocument(chatId, filename, contentBuffer, caption = "", { signal, mediaType = "application/octet-stream" } = {}) {
+    if (!Buffer.isBuffer(contentBuffer) || contentBuffer.length > 900000 || !/^[A-Za-z0-9_. -]{1,120}$/.test(filename)) {
+      throw new TelegramApiError("sendDocument", 400, "Invalid or oversized output file");
+    }
     const controller = new AbortController();
     const onCallerAbort = () => controller.abort(signal?.reason);
     if (signal?.aborted) onCallerAbort();
@@ -159,6 +166,7 @@ export function createTelegramClient({
 
       const response = await fetchImpl(`${baseUrl}/sendDocument`, {
         method: "POST",
+        redirect: "error",
         body: form,
         signal: controller.signal,
       });
@@ -169,36 +177,39 @@ export function createTelegramClient({
       const status = response.status || Number(data?.error_code) || 500;
       const description = typeof data?.description === "string" ? data.description.slice(0, 240) : "";
       throw new TelegramApiError("sendDocument", status, "Request rejected");
+    } catch (err) {
+      if (err instanceof TelegramApiError) throw err;
+      throw new TelegramApiError("sendDocument", 0, "Network request failed or timed out");
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onCallerAbort);
     }
   }
 
-  async function downloadFile(fileId, maxBytes = 2 * 1024 * 1024) {
+  async function downloadFile(fileId, maxBytes = 256 * 1024, { signal } = {}) {
+    const chunks = [];
     try {
-      const info = await callApi("getFile", { file_id: fileId });
+      const info = await callApi("getFile", { file_id: fileId }, { signal });
       if (!info?.file_path || info.file_size > maxBytes) throw new Error();
       const path = String(info.file_path);
-      if (path.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(path)) throw new Error();
+      if (path.startsWith("/") || path.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(path)) throw new Error();
+      const downloadSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000);
       const response = await fetchImpl(`${apiBase}/file/bot${botToken}/${path}`, {
-        signal: AbortSignal.timeout(30_000), redirect: "error",
+        signal: downloadSignal, redirect: "error",
       });
       if (!response.ok || Number(response.headers.get("content-length")) > maxBytes) {
-        await response.body?.cancel();
-        throw new Error();
+        await response.body?.cancel(); throw new Error();
       }
-      const chunks = [];
       let size = 0;
       for await (const chunk of response.body) {
         size += chunk.length;
-        if (size > maxBytes) throw new Error();
-        chunks.push(chunk);
+        if (size > maxBytes) { chunk.fill(0); throw new Error(); }
+        chunks.push(Buffer.from(chunk));
       }
       return Buffer.concat(chunks);
     } catch {
       throw new TelegramApiError("downloadFile", 400, "File unavailable, too large, or download timed out");
-    }
+    } finally { for (const chunk of chunks) chunk.fill(0); chunks.length = 0; }
   }
 
   return {
@@ -208,7 +219,7 @@ export function createTelegramClient({
     getUpdates: ({ offset = 0, timeout = 25, allowedUpdates = ["message", "callback_query"] } = {}, opts = {}) =>
       callApi(
         "getUpdates",
-        { offset, timeout, allowed_updates: allowedUpdates },
+        { offset, timeout, limit:16, allowed_updates: allowedUpdates },
         { ...opts, timeoutMs: (timeout + 10) * 1000 }
       ),
     setWebhook: ({ url, secretToken, allowedUpdates = ["message", "callback_query"] }, opts) =>

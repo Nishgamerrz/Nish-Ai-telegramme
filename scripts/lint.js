@@ -24,7 +24,7 @@ const errors = [];
 
 const FORBIDDEN_PATTERNS = [
   { regex: /\b(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdirSync|mkdtemp)\s*\(/,
-    reason: "Only the explicit volume storage module and its tests may create persistent files." },
+    reason: "Runtime and tests may not write user data to disk." },
   {
     regex: /child_process[\s\S]{0,120}\bcurl\b/i,
     reason: "Do not invoke curl via subprocess; use native fetch.",
@@ -46,7 +46,7 @@ for (const file of files) {
   if (rel !== "scripts/lint.js") {
     const source = readFileSync(file, "utf8");
     for (const rule of FORBIDDEN_PATTERNS) {
-      if (rule.regex.test(source) && !(rule.reason.startsWith("Only the explicit") && ["src/volumeStore.js", "test/volumeStore.test.js"].includes(rel))) {
+      if (rule.regex.test(source)) {
         errors.push(`Policy violation in ${rel}: ${rule.reason}`);
       }
     }
