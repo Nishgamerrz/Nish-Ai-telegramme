@@ -456,6 +456,7 @@ export function createNishAiClient({
               }
             },
             {
+              shouldStop: () => streamCompleted || Boolean(handoffEvent) || Boolean(streamError),
               onBatch: async () => {
                 await Promise.all(pendingAsyncCallbacks);
                 pendingAsyncCallbacks.length = 0;

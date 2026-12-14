@@ -1,3 +1,4 @@
+import { createVolumeStore } from "./volumeStore.js";
 import { createMemoryStore } from "./memoryStore.js";
 import { createBotHandler } from "./bot.js";
 import { loadConfig, loadDotEnvFile } from "./config.js";
@@ -31,7 +32,9 @@ export async function startApplication(env = process.env) {
     ].filter(Boolean),
   });
 
-  const store = config.databaseUrls.length ? await createMemoryStore(config.databaseUrls) : null;
+  const store = config.databaseUrls.length ? await createMemoryStore(config.databaseUrls)
+    : config.dataVolumePath ? await createVolumeStore(config.dataVolumePath, { maxBytes: config.volumeMaxMb * 1024 * 1024 }) : null;
+  logger.info("Memory backend selected", { backend: config.databaseUrls.length ? "postgresql" : config.dataVolumePath ? "volume-sqlite" : "temporary-ram" });
 
   const telegram = createTelegramClient({
     botToken: config.telegramBotToken,

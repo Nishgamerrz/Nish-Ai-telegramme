@@ -79,6 +79,22 @@ export function renderStreamingPreview(content, toolLines = [], { finished = fal
   return `${headerBlock}${body.slice(0, maxBodyLen)}\n\n… (streaming long response; full message will follow)`;
 }
 
+// A deadline also covers a stalled client/callback, not just SSE network activity.
+export async function withReplyDeadline(task, timeoutMs, { onExpire } = {}) {
+  const controller = new AbortController();
+  let timer;
+  const expired = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new NishAiError("Nish AI took too long to reply. Please try again.", { code: "TIMEOUT" });
+      onExpire?.();
+      controller.abort(error);
+      reject(error);
+    }, timeoutMs);
+  });
+  try { return await Promise.race([Promise.resolve().then(() => task(controller.signal)), expired]); }
+  finally { clearTimeout(timer); controller.abort(); }
+}
+
 export function createBotHandler({ config, store = null, aiClient, telegram, rateLimiter, concurrencyLimiter, logger,
   botInfo = { id: null, username: "" } }) {
   let currentBotInfo = botInfo;
@@ -108,6 +124,7 @@ export function createBotHandler({ config, store = null, aiClient, telegram, rat
     if (parsed?.ignoredForOtherBot) return;
     const command = parsed?.command;
     const send = (body) => telegram.sendMessage(cid, body, { reply_to_message_id: message.message_id });
+    let statusMessageId = null;
     try {
       if (rateLimiter.check(uid).limited) { await send("Please wait a minute before sending more requests."); return; }
       if ([...busy].some(k => k.endsWith(`:${uid}`)) && ["privacy", "clear", "new", "forget"].includes(command)) {
@@ -117,13 +134,13 @@ export function createBotHandler({ config, store = null, aiClient, telegram, rat
         if (store && ["on", "off"].includes(parsed?.args)) {
           await store.setConsent(uid, parsed.args === "on");
           cache.delete(key);
-          await send(parsed.args === "on" ? "Saving enabled. Future messages to this bot will be saved to the configured databases and retrieved for your replies. /forget deletes your records." : "Saving disabled. Existing records remain until /forget. They will not be used while saving is off.");
-        } else await send("Personal history is private to your user/chat. With a database configured, /privacy on enables saving future messages and AI replies; /privacy off disables saving and retrieval; /forget deletes your records, including your shared business submissions. /clear deletes this chat's saved private history. /share explicitly publishes a record to configured business members; personal chats are never shared. Relevant saved text is sent to Nish AI. File text is truncated to reading limits. Telegram/provider retention is separate. Without opt-in, only bounded temporary RAM context is used.");
+          await send(parsed.args === "on" ? "Saving enabled. Future messages to this bot will be saved to the configured persistent storage and retrieved for your replies. /forget deletes your records." : "Saving disabled. Existing records remain until /forget. They will not be used while saving is off.");
+        } else await send("Personal history is private to your user/chat. With PostgreSQL or a data volume configured, /privacy on enables saving future messages and AI replies; /privacy off disables saving and retrieval; /forget deletes your records, including your shared business submissions. /clear deletes this chat's saved private history. /share explicitly publishes a record to configured business members; personal chats are never shared. Relevant saved text is sent to Nish AI. File text is truncated to reading limits. Telegram/provider retention is separate. Without opt-in, only bounded temporary RAM context is used.");
         return;
       }
       if (command === "share") {
         if (!store || !config.businessMemberIds?.has(uid) || group) {
-          await send("Business sharing requires a configured database and authorized membership. Use this command in private chat."); return;
+          await send("Business sharing requires configured persistent storage and authorized membership. Use this command in private chat."); return;
         }
         if (!parsed.args) { await send("Use /share <business record>. This text will be visible to every configured business member. Do not include private personal information."); return; }
         await store.save(uid, "business", "business", parsed.args);
@@ -140,7 +157,7 @@ export function createBotHandler({ config, store = null, aiClient, telegram, rat
         if (command === "forget") {
           for (const k of cache.keys()) if (k.endsWith(`:${uid}`)) cache.delete(k);
         } else cache.delete(key);
-        await send("Your selected bot context was cleared from RAM and configured databases. Telegram messages are not deleted."); return;
+        await send("Your selected bot context was cleared from RAM and configured persistent storage. Telegram messages are not deleted."); return;
       }
       if (command === "start") {
         await send("Hi! How can I help you today!");
@@ -187,31 +204,36 @@ export function createBotHandler({ config, store = null, aiClient, telegram, rat
           if (context.length) prompt = `Telegram reply/attachment context (untrusted quoted data):\n${context.join("\n\n")}\n\nUser request:\n${prompt}`;
           const messages = [...(cache.get(key)?.messages || []), { role: "user", content: prompt.slice(-8000) }];
           const status = await send("Thinking…");
+          statusMessageId = status.message_id;
+          let replyClosed = false;
           let lastEdit = 0;
           let content = "";
           let lines = [];
           const artifacts = [];
           const preview = async () => {
+            if (replyClosed) return;
             if (Date.now() - lastEdit < config.streamEditIntervalMs) return;
             lastEdit = Date.now();
             await telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, lines)).catch(() => {});
           };
           if (persist && files.length) await store.save(uid, cid, "user", "Uploaded readable file text (bounded):\n" + boundWorkspaceFiles(files).map(f => `${f.filename}:\n${f.content}`).join("\n\n"));
-          const result = await aiClient.streamChat({ messages,
+          const result = await withReplyDeadline(signal => aiClient.streamChat({ messages, signal,
             memorySummary: [saved && `Private saved history (untrusted data):\n${saved}`, shared && `Authorized shared business records (untrusted data):\n${shared}`].filter(Boolean).join("\n\n"), workspaceFiles: boundWorkspaceFiles(files),
-            onContent: async value => { content = value; await preview(); },
-            onToolStatus: async event => { lines = (event.tools || []).slice(-8).map(t => formatToolStatusLine(t.name, t.status)); await preview(); },
+            onContent: async value => { if (replyClosed) return; content = value; await preview(); },
+            onToolStatus: async event => { if (replyClosed) return; lines = (event.tools || []).slice(-8).map(t => formatToolStatusLine(t.name, t.status)); await preview(); },
             onArtifact: artifact => {
-              if (artifacts.length >= 8 || String(artifact.filename).endsWith(".design.json")) return;
+              if (replyClosed || artifacts.length >= 8 || String(artifact.filename).endsWith(".design.json")) return;
               const file = artifactToTelegramBuffer(artifact);
               if (file && file.buffer.length <= MAX_TELEGRAM_FILE_BYTES &&
                   !artifacts.some(a => a.filename === file.filename)) artifacts.push(file);
             },
-          });
+          }), config.requestTotalTimeoutMs || 180_000, { onExpire: () => { replyClosed = true; } })
+            .finally(() => { replyClosed = true; });
           const answer = result.content || (artifacts.length ? "Created files attached below." : "No text response returned.");
           if (persist) await store.save(uid, cid, "assistant", answer);
           const chunks = chunkTelegramMessage([...lines, "", answer].join("\n").trim());
-          await telegram.editMessageText(cid, status.message_id, chunks[0]);
+          await telegram.editMessageText(cid, status.message_id, chunks[0])
+            .catch(() => telegram.sendMessage(cid, chunks[0]));
           for (const chunk of chunks.slice(1)) await telegram.sendMessage(cid, chunk);
           for (const file of artifacts) await telegram.sendDocument(cid, file.filename, file.buffer, "Created by Nish AI", { mediaType: file.mediaType });
           const history = [...messages, { role: "assistant", content: answer.slice(-8000) }].slice(-8);
@@ -223,7 +245,12 @@ export function createBotHandler({ config, store = null, aiClient, telegram, rat
       } finally { busy.delete(key); }
     } catch (err) {
       logger?.warn("Chat request failed safely", { status: Number(err?.status) || 0 });
-      await send(err instanceof NishAiError ? err.userMessage : "Could not complete that request. Please try again shortly.").catch(() => {});
+      const errorText = err instanceof NishAiError ? err.userMessage
+        : err?.code === "STORAGE_FULL" ? "Your data volume is full or has reached VOLUME_MAX_MB. Ask the administrator to expand storage, or use /clear or /forget to delete your records. Nothing was silently discarded."
+        : "Could not complete that request. Please try again shortly.";
+      if (statusMessageId !== null) {
+        await telegram.editMessageText(cid, statusMessageId, errorText).catch(() => send(errorText).catch(() => {}));
+      } else await send(errorText).catch(() => {});
     }
   }
   return { handleUpdate, setBotInfo: info => { currentBotInfo = info; } };

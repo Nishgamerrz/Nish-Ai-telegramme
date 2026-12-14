@@ -101,6 +101,8 @@ export function loadConfig(env = process.env) {
   }
 
   return Object.freeze({
+    dataVolumePath: String(env.DATA_VOLUME_PATH || "").trim(),
+    volumeMaxMb: parseBoundedInt(env.VOLUME_MAX_MB, 64, 8, 1024, "VOLUME_MAX_MB"),
     databaseUrls: databaseUrls(env),
     businessMemberIds: parseOwnerIds(env.BUSINESS_MEMBER_IDS),
     telegramBotToken,

@@ -67,7 +67,7 @@ export function createSseParser(onEvent) {
   };
 }
 
-export async function consumeSseStream(readableStream, onEvent, { onActivity, onBatch, signal } = {}) {
+export async function consumeSseStream(readableStream, onEvent, { onActivity, onBatch, shouldStop, signal } = {}) {
   if (!readableStream) {
     throw new Error("Upstream SSE response body was empty.");
   }
@@ -100,6 +100,10 @@ export async function consumeSseStream(readableStream, onEvent, { onActivity, on
         onActivity?.();
         parser.push(decoder.decode(value, { stream: !done }));
         await onBatch?.();
+        if (shouldStop?.()) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
       }
       if (done) {
         const tail = decoder.decode();
