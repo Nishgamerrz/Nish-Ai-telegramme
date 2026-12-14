@@ -1,3 +1,4 @@
+import { boundWorkspaceFiles } from "./fileTools.js";
 import { consumeSseStream } from "./sse.js";
 
 const MAX_TOOL_CONTINUATIONS = 6;
@@ -138,7 +139,7 @@ export function normalizeApiMessages(messages) {
 
 async function executeBrowserToolFallback(call) {
   const name = sanitizeToolName(call?.name);
-  const callId = String(call?.callId || "");
+  const callId = String(call?.callId || call?.id || "");
   if (name === "get_current_datetime_tz") {
     const tz = typeof call?.args?.timezone === "string" && call.args.timezone.trim()
       ? call.args.timezone.trim()
@@ -202,6 +203,8 @@ export function createNishAiClient({
   async function streamChat({
     messages,
     memorySummary = "",
+    workspaceFiles = [],
+    onArtifact,
     onContent,
     onToolStatus,
     signal: callerSignal,
@@ -238,6 +241,7 @@ export function createNishAiClient({
       const name = sanitizeToolName(rawName);
       const status = normalizeToolState(rawState);
       const key = `${id ?? name}:${name}`;
+      if (seenToolKeys.size >= 128 && !seenToolKeys.has(key)) return;
       const prev = seenToolKeys.get(key);
       if (prev && prev.status === status) return;
 
@@ -284,6 +288,7 @@ export function createNishAiClient({
 
         const payload = {
           messages: safeMessages,
+          workspaceFiles: boundWorkspaceFiles(workspaceFiles),
           ...(cleanSummary ? { memorySummary: cleanSummary } : {}),
           ...(continuation.length ? { continuation } : {}),
           ...(clientToolResults.length ? { clientToolResults } : {}),
@@ -340,12 +345,14 @@ export function createNishAiClient({
 
         armTimer(idleTimeoutMs, "idle");
 
+        let streamBytes = 0;
         let streamCompleted = false;
         let handoffEvent = null;
         let streamError = null;
         const pendingAsyncCallbacks = [];
 
         const enqueueCallback = (fn) => {
+          if (pendingAsyncCallbacks.length >= 128) return;
           const p = (pendingAsyncCallbacks.at(-1) || Promise.resolve())
             .catch(() => {})
             .then(fn);
@@ -358,6 +365,8 @@ export function createNishAiClient({
             (event) => {
               armTimer(idleTimeoutMs, "idle");
               if (!event || typeof event !== "object") return;
+              streamBytes += JSON.stringify(event).length;
+              if (streamBytes > 4_000_000) throw new Error("Stream size limit exceeded");
 
               switch (event.type) {
                 case "heartbeat":
@@ -366,10 +375,21 @@ export function createNishAiClient({
 
                 case "reasoning":
                 case "tool_result":
-                case "artifact":
                 case "title":
                 case "provider_diagnostics":
                   // Explicitly do NOT expose hidden reasoning, raw tool args/results, or diagnostics to Telegram
+                  break;
+
+                case "artifact":
+                  if (event.artifact && typeof event.artifact.content === "string" &&
+                      event.artifact.content.length <= 900_000) {
+                    const artifact = event.artifact;
+                    enqueueCallback(() => onArtifact?.(artifact));
+                  }
+                  break;
+
+                case "timeout":
+                  streamError = new NishAiError("Nish AI timed out. Please try again.", { code: "TIMEOUT" });
                   break;
 
                 case "checkpoint":
@@ -392,7 +412,7 @@ export function createNishAiClient({
                     ? (typeof event.delta === "string" ? event.delta : "")
                     : (typeof event.text === "string" ? event.text : "");
                   if (!delta) break;
-                  fullContent = stripResidualModelMarkup(`${fullContent}${delta}`);
+                  fullContent = stripResidualModelMarkup(`${fullContent}${delta}`).slice(0, 64_000);
                   const snapshot = fullContent;
                   enqueueCallback(async () => {
                     await onContent?.(snapshot, { reset: false });
@@ -436,6 +456,10 @@ export function createNishAiClient({
               }
             },
             {
+              onBatch: async () => {
+                await Promise.all(pendingAsyncCallbacks);
+                pendingAsyncCallbacks.length = 0;
+              },
               onActivity: () => armTimer(idleTimeoutMs, "idle"),
               signal: masterAbort.signal,
             }
@@ -473,7 +497,15 @@ export function createNishAiClient({
           const results = [];
           for (const call of handoffEvent.calls.slice(0, 20)) {
             await recordToolEvent(call.id, call.name, "running");
-            const res = await executeBrowserToolFallback(call);
+            const name = sanitizeToolName(call.name);
+            const args = call.args || {};
+            const files = boundWorkspaceFiles(workspaceFiles);
+            const file = files.find(f => f.filename === (args.filename || args.path));
+            const res = ["read_file", "list_files"].includes(name)
+              ? { id: String(call.callId || call.id || ""), name,
+                  ok: name === "list_files" || Boolean(file),
+                  content: name === "list_files" ? JSON.stringify(files.map(f => f.filename)) : (file?.content || "File not available") }
+              : await executeBrowserToolFallback(call);
             await recordToolEvent(call.id, call.name, res.ok ? "completed" : "failed");
             results.push(res);
           }

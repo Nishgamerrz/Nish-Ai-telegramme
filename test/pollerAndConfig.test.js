@@ -15,26 +15,14 @@ describe("Configuration Validation & Long-Polling Runner", () => {
         loadConfig({
           TELEGRAM_BOT_TOKEN: "123:abc",
           TEMPAICHAT_API_TOKEN: "",
-          DATABASE_URL: "postgresql://localhost/db",
         }),
       /TEMPAICHAT_API_TOKEN is required/
-    );
-
-    assert.throws(
-      () =>
-        loadConfig({
-          TELEGRAM_BOT_TOKEN: "123:abc",
-          TEMPAICHAT_API_TOKEN: "short_ok",
-          DATABASE_URL: "",
-        }),
-      /DATABASE_URL is required/
     );
 
     // Accepts non-empty TEMPAICHAT_API_TOKEN shorter than 32 chars (matching deployed API behavior)
     const cfg = loadConfig({
       TELEGRAM_BOT_TOKEN: "123:abc",
       TEMPAICHAT_API_TOKEN: "short_token_ok",
-      DATABASE_URL: "postgresql://localhost:5432/db",
       OWNER_TELEGRAM_IDS: "111, 222",
     });
     assert.equal(cfg.apiToken, "short_token_ok");
