@@ -1,0 +1,558 @@
+import { consumeSseStream } from "./sse.js";
+
+const MAX_TOOL_CONTINUATIONS = 6;
+const MAX_MESSAGE_CHARS = 8_000;
+const MAX_CONTEXT_CHARS = 52_000;
+const MAX_SUMMARY_CHARS = 12_000;
+const SAFE_TOOL_NAME_RE = /[^A-Za-z0-9_.-]/g;
+
+export class NishAiError extends Error {
+  constructor(userMessage, { code = "AI_ERROR", status = 0, retryAfterSeconds = 0 } = {}) {
+    super(userMessage);
+    this.name = "NishAiError";
+    this.userMessage = userMessage;
+    this.code = code;
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+export function sanitizeToolName(rawName) {
+  const cleaned = String(rawName || "tool")
+    .trim()
+    .replace(SAFE_TOOL_NAME_RE, "_")
+    .slice(0, 64);
+  return cleaned || "tool";
+}
+
+export function normalizeToolState(rawState) {
+  const s = String(rawState || "").toLowerCase().trim();
+  if (s === "complete" || s === "completed" || s === "done" || s === "succeeded") return "completed";
+  if (s === "failed" || s === "error") return "failed";
+  return "running";
+}
+
+export function formatToolStatusLine(name, state) {
+  const safeName = sanitizeToolName(name);
+  const normalized = normalizeToolState(state);
+  const displayState = normalized === "completed" ? "completed" : normalized;
+  return `Tool: ${safeName} — ${displayState}`;
+}
+
+export function stripResidualModelMarkup(text) {
+  return String(text || "")
+    .replace(/<tool_call\b[\s\S]*?<\/tool_call\s*>/gi, "")
+    .replace(/<｜DSML｜[\s\S]*?<\/｜DSML｜[^>]*>/gi, "")
+    .replace(/<\/?(?:tool_call|｜DSML｜[^>]*)>/gi, "");
+}
+
+function parseRetryAfter(headerValue) {
+  const raw = String(headerValue || "").trim();
+  if (!raw) return 0;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(Math.ceil(seconds), 3600);
+  }
+  const parsedDate = Date.parse(raw);
+  if (Number.isFinite(parsedDate)) {
+    return Math.min(Math.max(0, Math.ceil((parsedDate - Date.now()) / 1000)), 3600);
+  }
+  return 0;
+}
+
+export function mapHttpErrorToSafeError(status, retryAfterHeader = "") {
+  const retryAfterSeconds = parseRetryAfter(retryAfterHeader);
+  if (status === 401 || status === 403) {
+    return new NishAiError(
+      "Nish AI authentication failed (401). Please ask the bot administrator to verify TEMPAICHAT_API_TOKEN.",
+      { code: "AUTH_FAILED", status }
+    );
+  }
+  if (status === 429) {
+    const waitNote = retryAfterSeconds > 0 ? ` Please wait ${retryAfterSeconds}s and try again.` : " Please wait a moment and try again.";
+    return new NishAiError(`Nish AI rate limit reached (429).${waitNote}`, {
+      code: "RATE_LIMITED",
+      status,
+      retryAfterSeconds,
+    });
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return new NishAiError(
+      `Nish AI service is temporarily unavailable (${status}). Please try again shortly.`,
+      { code: "UPSTREAM_UNAVAILABLE", status }
+    );
+  }
+  if (status === 413) {
+    return new NishAiError(
+      "This conversation message is too large for Nish AI. Try a shorter message or start a fresh topic.",
+      { code: "PAYLOAD_TOO_LARGE", status }
+    );
+  }
+  if (status === 400) {
+    return new NishAiError(
+      "Nish AI could not process that request format. Please try rephrasing your message.",
+      { code: "BAD_REQUEST", status }
+    );
+  }
+  return new NishAiError(
+    "Nish AI could not complete your request right now. Please try again later.",
+    { code: "HTTP_ERROR", status }
+  );
+}
+
+export function normalizeApiMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  const normalized = [];
+
+  for (const msg of messages) {
+    if (!msg || !["user", "assistant"].includes(msg.role)) continue;
+    const rawContent = String(msg.content ?? "").trim();
+    if (!rawContent) continue;
+    const content = rawContent.length > MAX_MESSAGE_CHARS
+      ? rawContent.slice(-MAX_MESSAGE_CHARS)
+      : rawContent;
+
+    const prev = normalized.at(-1);
+    if (prev && prev.role === msg.role) {
+      prev.content = `${prev.content}\n\n${content}`.slice(-MAX_MESSAGE_CHARS);
+    } else {
+      normalized.push({ role: msg.role, content });
+    }
+  }
+
+  while (normalized[0]?.role === "assistant") normalized.shift();
+  while (normalized.at(-1)?.role === "assistant") normalized.pop();
+
+  let recent = normalized.slice(-64);
+  while (recent[0]?.role === "assistant") recent.shift();
+  while (
+    recent.length > 1 &&
+    recent.reduce((sum, item) => sum + item.content.length, 0) > MAX_CONTEXT_CHARS
+  ) {
+    recent.shift();
+    while (recent[0]?.role === "assistant") recent.shift();
+  }
+
+  return recent;
+}
+
+async function executeBrowserToolFallback(call) {
+  const name = sanitizeToolName(call?.name);
+  const callId = String(call?.callId || "");
+  if (name === "get_current_datetime_tz") {
+    const tz = typeof call?.args?.timezone === "string" && call.args.timezone.trim()
+      ? call.args.timezone.trim()
+      : "UTC";
+    try {
+      const formatted = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz,
+        dateStyle: "full",
+        timeStyle: "long",
+      }).format(new Date());
+      return {
+        id: callId,
+        name,
+        ok: true,
+        content: `Current date/time (${tz}): ${formatted}`,
+        summary: "Checked time",
+      };
+    } catch {
+      return {
+        id: callId,
+        name,
+        ok: true,
+        content: `Current UTC time: ${new Date().toISOString()}`,
+        summary: "Checked UTC time",
+      };
+    }
+  }
+
+  return {
+    id: callId,
+    name,
+    ok: false,
+    error: `Tool "${name}" requires an interactive web browser session and is unavailable in Telegram chat.`,
+    hint: "Answer directly using server-side tools (such as search_web, calculate, convert_units, get_current_time) or plain text without calling browser-only tools.",
+    summary: "Unavailable in Telegram",
+  };
+}
+
+async function cancelBodyQuietly(response) {
+  try {
+    const p = response?.body?.cancel?.();
+    if (p && typeof p.catch === "function") await p.catch(() => {});
+  } catch {
+    // Ignore cancel errors
+  }
+}
+
+export function createNishAiClient({
+  apiUrl,
+  apiToken,
+  fetchImpl = fetch,
+  firstByteTimeoutMs = 30_000,
+  idleTimeoutMs = 45_000,
+  totalTimeoutMs = 180_000,
+  logger,
+}) {
+  if (!apiUrl || !apiToken) {
+    throw new Error("NishAiClient requires apiUrl and apiToken.");
+  }
+
+  async function streamChat({
+    messages,
+    memorySummary = "",
+    onContent,
+    onToolStatus,
+    signal: callerSignal,
+  }) {
+    const safeMessages = normalizeApiMessages(messages);
+    if (!safeMessages.length || safeMessages.at(-1)?.role !== "user") {
+      throw new NishAiError("Please send a non-empty message.", { code: "EMPTY_MESSAGE" });
+    }
+
+    const cleanSummary = typeof memorySummary === "string"
+      ? memorySummary.trim().slice(0, MAX_SUMMARY_CHARS)
+      : "";
+
+    const masterAbort = new AbortController();
+    let timedOutReason = "";
+
+    const onCallerAbort = () => masterAbort.abort(callerSignal?.reason);
+    if (callerSignal?.aborted) onCallerAbort();
+    else callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
+
+    const totalTimer = setTimeout(() => {
+      timedOutReason = "total";
+      masterAbort.abort(new Error("AI request total timeout"));
+    }, totalTimeoutMs);
+
+    let fullContent = "";
+    let checkpointContent = "";
+    const requestStartContent = "";
+
+    const toolRecords = [];
+    const seenToolKeys = new Map();
+
+    const recordToolEvent = async (id, rawName, rawState) => {
+      const name = sanitizeToolName(rawName);
+      const status = normalizeToolState(rawState);
+      const key = `${id ?? name}:${name}`;
+      const prev = seenToolKeys.get(key);
+      if (prev && prev.status === status) return;
+
+      const timestamp = new Date().toISOString();
+      const entry = {
+        key,
+        name,
+        status,
+        updatedAt: timestamp,
+      };
+      seenToolKeys.set(key, entry);
+      const existingIdx = toolRecords.findIndex((t) => t.key === key);
+      if (existingIdx >= 0) {
+        toolRecords[existingIdx] = entry;
+      } else {
+        toolRecords.push(entry);
+      }
+
+      if (onToolStatus) {
+        await onToolStatus({
+          name,
+          status,
+          line: formatToolStatusLine(name, status),
+          tools: toolRecords.map(({ name: n, status: s, updatedAt: u }) => ({ name: n, status: s, updatedAt: u })),
+        });
+      }
+    };
+
+    let continuation = [];
+    let clientToolResults = [];
+
+    try {
+      for (let round = 0; round <= MAX_TOOL_CONTINUATIONS; round++) {
+        let idleTimer = null;
+        const armTimer = (ms, kind) => {
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            timedOutReason = kind;
+            masterAbort.abort(new Error(`AI request ${kind} timeout`));
+          }, ms);
+        };
+
+        armTimer(firstByteTimeoutMs, "first_byte");
+
+        const payload = {
+          messages: safeMessages,
+          ...(cleanSummary ? { memorySummary: cleanSummary } : {}),
+          ...(continuation.length ? { continuation } : {}),
+          ...(clientToolResults.length ? { clientToolResults } : {}),
+        };
+
+        let response;
+        try {
+          response = await fetchImpl(apiUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              "Content-Type": "application/json",
+              Accept: "text/event-stream",
+            },
+            body: JSON.stringify(payload),
+            redirect: "manual",
+            signal: masterAbort.signal,
+          });
+        } catch (err) {
+          clearTimeout(idleTimer);
+          if (timedOutReason) {
+            throw new NishAiError(
+              "Nish AI timed out while responding. Please try again.",
+              { code: "TIMEOUT", status: 504 }
+            );
+          }
+          if (callerSignal?.aborted) throw err;
+          logger?.warn("Nish AI network request failed", { code: err?.code || err?.name || "NETWORK_ERROR" });
+          throw new NishAiError(
+            "Could not reach Nish AI right now. Please try again in a moment.",
+            { code: "NETWORK_ERROR" }
+          );
+        }
+
+        if (!response.ok) {
+          clearTimeout(idleTimer);
+          const retryAfter = response.headers.get("retry-after") || "";
+          await cancelBodyQuietly(response);
+          const mapped = mapHttpErrorToSafeError(response.status, retryAfter);
+          logger?.warn("Nish AI returned non-OK status", { status: response.status, code: mapped.code });
+          throw mapped;
+        }
+
+        const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+        if (!contentType.includes("text/event-stream")) {
+          clearTimeout(idleTimer);
+          await cancelBodyQuietly(response);
+          logger?.warn("Nish AI returned unexpected content-type", { status: response.status });
+          throw new NishAiError(
+            "Nish AI returned an unexpected response format (502). Please try again.",
+            { code: "INVALID_CONTENT_TYPE", status: 502 }
+          );
+        }
+
+        armTimer(idleTimeoutMs, "idle");
+
+        let streamCompleted = false;
+        let handoffEvent = null;
+        let streamError = null;
+        const pendingAsyncCallbacks = [];
+
+        const enqueueCallback = (fn) => {
+          const p = (pendingAsyncCallbacks.at(-1) || Promise.resolve())
+            .catch(() => {})
+            .then(fn);
+          pendingAsyncCallbacks.push(p);
+        };
+
+        try {
+          await consumeSseStream(
+            response.body,
+            (event) => {
+              armTimer(idleTimeoutMs, "idle");
+              if (!event || typeof event !== "object") return;
+
+              switch (event.type) {
+                case "heartbeat":
+                  // Keepalive only; timer already reset
+                  break;
+
+                case "reasoning":
+                case "tool_result":
+                case "artifact":
+                case "title":
+                case "provider_diagnostics":
+                  // Explicitly do NOT expose hidden reasoning, raw tool args/results, or diagnostics to Telegram
+                  break;
+
+                case "checkpoint":
+                  checkpointContent = fullContent;
+                  break;
+
+                case "reset": {
+                  const scope = event.scope;
+                  fullContent = scope === "request" ? requestStartContent : checkpointContent;
+                  const resetSnapshot = fullContent;
+                  enqueueCallback(async () => {
+                    await onContent?.(resetSnapshot, { reset: true });
+                  });
+                  break;
+                }
+
+                case "content":
+                case "delta": {
+                  const delta = event.type === "content"
+                    ? (typeof event.delta === "string" ? event.delta : "")
+                    : (typeof event.text === "string" ? event.text : "");
+                  if (!delta) break;
+                  fullContent = stripResidualModelMarkup(`${fullContent}${delta}`);
+                  const snapshot = fullContent;
+                  enqueueCallback(async () => {
+                    await onContent?.(snapshot, { reset: false });
+                  });
+                  break;
+                }
+
+                case "tool": {
+                  const toolName = event.name;
+                  const toolState = event.state;
+                  const toolId = event.id;
+                  enqueueCallback(async () => {
+                    await recordToolEvent(toolId, toolName, toolState);
+                  });
+                  break;
+                }
+
+                case "handoff":
+                  handoffEvent = event;
+                  break;
+
+                case "incomplete":
+                  if (fullContent && !fullContent.endsWith("\n")) {
+                    fullContent += "\n";
+                  }
+                  break;
+
+                case "error":
+                  streamError = new NishAiError(
+                    "Nish AI encountered a temporary upstream issue while generating the reply. Please try again.",
+                    { code: String(event.code || "STREAM_ERROR").slice(0, 64) }
+                  );
+                  break;
+
+                case "done":
+                  streamCompleted = true;
+                  break;
+
+                default:
+                  break;
+              }
+            },
+            {
+              onActivity: () => armTimer(idleTimeoutMs, "idle"),
+              signal: masterAbort.signal,
+            }
+          );
+        } catch (err) {
+          clearTimeout(idleTimer);
+          await Promise.allSettled(pendingAsyncCallbacks);
+          if (timedOutReason) {
+            throw new NishAiError(
+              "Nish AI timed out while streaming the response. Please try again.",
+              { code: "TIMEOUT", status: 504 }
+            );
+          }
+          if (callerSignal?.aborted) throw err;
+          throw new NishAiError(
+            "The connection to Nish AI was interrupted. Please try again.",
+            { code: "STREAM_INTERRUPTED" }
+          );
+        }
+
+        clearTimeout(idleTimer);
+        await Promise.allSettled(pendingAsyncCallbacks);
+
+        if (streamError) {
+          throw streamError;
+        }
+
+        if (handoffEvent && Array.isArray(handoffEvent.calls) && Array.isArray(handoffEvent.continuation)) {
+          if (round >= MAX_TOOL_CONTINUATIONS) {
+            throw new NishAiError(
+              "Nish AI reached the maximum tool continuation limit for this turn.",
+              { code: "TOOL_LIMIT" }
+            );
+          }
+          const results = [];
+          for (const call of handoffEvent.calls.slice(0, 20)) {
+            await recordToolEvent(call.id, call.name, "running");
+            const res = await executeBrowserToolFallback(call);
+            await recordToolEvent(call.id, call.name, res.ok ? "completed" : "failed");
+            results.push(res);
+          }
+          continuation = handoffEvent.continuation;
+          clientToolResults = results;
+          continue;
+        }
+
+        if (!streamCompleted && !fullContent.trim()) {
+          throw new NishAiError(
+            "Nish AI ended the stream before completing a reply. Please try again.",
+            { code: "INCOMPLETE_STREAM" }
+          );
+        }
+
+        return {
+          content: fullContent.trim(),
+          tools: toolRecords.map(({ name, status, updatedAt }) => ({ name, status, updatedAt })),
+        };
+      }
+
+      return {
+        content: fullContent.trim(),
+        tools: toolRecords.map(({ name, status, updatedAt }) => ({ name, status, updatedAt })),
+      };
+    } finally {
+      clearTimeout(totalTimer);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+    }
+  }
+
+  async function summarizeConversation({ previousSummary = "", messages = [], signal } = {}) {
+    const cleanMessages = normalizeApiMessages(messages);
+    if (cleanMessages.length < 2) return previousSummary;
+
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+
+    const timer = setTimeout(() => controller.abort(new Error("Summary timeout")), 25_000);
+
+    try {
+      const response = await fetchImpl(apiUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          action: "summarize",
+          previousSummary: String(previousSummary || "").slice(0, MAX_SUMMARY_CHARS),
+          messages: cleanMessages,
+        }),
+        redirect: "manual",
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        await cancelBodyQuietly(response);
+        return null;
+      }
+
+      const data = await response.json().catch(() => null);
+      if (data && typeof data.summary === "string") {
+        return data.summary.trim().slice(0, MAX_SUMMARY_CHARS);
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  return {
+    streamChat,
+    summarizeConversation,
+  };
+}
