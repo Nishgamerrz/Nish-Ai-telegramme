@@ -1,0 +1,279 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { createLogger, redactText } from "../src/logger.js";
+import { createNishAiClient, formatToolStatusLine, NishAiError } from "../src/nishAiClient.js";
+
+function sseResponse(events, status = 200, headers = {}) {
+  const encoder = new TextEncoder();
+  let i = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (i >= events.length) {
+        controller.close();
+        return;
+      }
+      const item = events[i++];
+      const str = typeof item === "string" ? item : `data: ${JSON.stringify(item)}\n\n`;
+      controller.enqueue(encoder.encode(str));
+    },
+  });
+  return new Response(body, {
+    status,
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      ...headers,
+    },
+  });
+}
+
+describe("Nish AI API Client", () => {
+  it("streams content deltas, tracks tool running/completed/failed statuses, and strips hidden reasoning/tool_result", async () => {
+    const capturedHeaders = [];
+    const capturedBodies = [];
+
+    const mockFetch = async (_url, init) => {
+      capturedHeaders.push(init.headers);
+      capturedBodies.push(JSON.parse(init.body));
+      return sseResponse([
+        { type: "heartbeat" },
+        { type: "checkpoint" },
+        { type: "reasoning", delta: "SECRET INTERNAL CHAIN OF THOUGHT" },
+        { type: "tool", id: 1, name: "search_web", state: "running" },
+        {
+          type: "tool_result",
+          id: 1,
+          name: "search_web",
+          query: "private internal query",
+          results: [{ title: "Result", url: "https://example.com" }],
+        },
+        { type: "tool", id: 1, name: "search_web", state: "complete", summary: "2 results" },
+        { type: "tool", id: 2, name: "calculate", state: "running" },
+        { type: "tool", id: 2, name: "calculate", state: "failed" },
+        { type: "content", delta: "Based on search, " },
+        { type: "content", delta: "here is your answer." },
+        { type: "done" },
+      ]);
+    };
+
+    const client = createNishAiClient({
+      apiUrl: "https://nishproductions.pages.dev/nishaichat/api/",
+      apiToken: "mock-test-token-placeholder",
+      fetchImpl: mockFetch,
+    });
+
+    const contentUpdates = [];
+    const toolNotifications = [];
+
+    const result = await client.streamChat({
+      messages: [{ role: "user", content: "What is happening?" }],
+      memorySummary: "Earlier user asked about Node.js.",
+      onContent: (text) => contentUpdates.push(text),
+      onToolStatus: (update) => toolNotifications.push(update.line),
+    });
+
+    assert.equal(capturedHeaders[0].Authorization, "Bearer mock-test-token-placeholder");
+    assert.equal(capturedBodies[0].memorySummary, "Earlier user asked about Node.js.");
+    assert.deepEqual(capturedBodies[0].messages, [{ role: "user", content: "What is happening?" }]);
+
+    assert.equal(result.content, "Based on search, here is your answer.");
+    assert.ok(!result.content.includes("SECRET INTERNAL CHAIN OF THOUGHT"));
+    assert.ok(!result.content.includes("private internal query"));
+
+    assert.deepEqual(toolNotifications, [
+      "Tool: search_web — running",
+      "Tool: search_web — completed",
+      "Tool: calculate — running",
+      "Tool: calculate — failed",
+    ]);
+
+    assert.equal(result.tools.length, 2);
+    assert.equal(result.tools[0].name, "search_web");
+    assert.equal(result.tools[0].status, "completed");
+    assert.equal(result.tools[1].name, "calculate");
+    assert.equal(result.tools[1].status, "failed");
+  });
+
+  it("handles checkpoint and reset events (provider failover and full request reset) cleanly", async () => {
+    const mockFetch = async () =>
+      sseResponse([
+        { type: "checkpoint" },
+        { type: "content", delta: "Partial broken provider output..." },
+        { type: "reset", scope: "provider" },
+        { type: "content", delta: "Clean recovered answer" },
+        { type: "checkpoint" },
+        { type: "content", delta: " plus extra" },
+        { type: "done" },
+      ]);
+
+    const client = createNishAiClient({
+      apiUrl: "https://nishproductions.pages.dev/nishaichat/api/",
+      apiToken: "mock-test-token",
+      fetchImpl: mockFetch,
+    });
+
+    const snapshots = [];
+    const res = await client.streamChat({
+      messages: [{ role: "user", content: "Test reset" }],
+      onContent: (txt) => snapshots.push(txt),
+    });
+
+    assert.equal(res.content, "Clean recovered answer plus extra");
+    assert.ok(!res.content.includes("Partial broken provider output"));
+    assert.ok(snapshots.includes(""));
+  });
+
+  it("handles 401, 429, 502, stream error, and timeouts safely without leaking upstream error bodies or tokens", async () => {
+    const logSinkLines = [];
+    const logger = createLogger({
+      secrets: ["super-secret-bearer-placeholder"],
+      sink: {
+        log: (l) => logSinkLines.push(l),
+        warn: (l) => logSinkLines.push(l),
+        error: (l) => logSinkLines.push(l),
+      },
+    });
+
+    // 401 test with sensitive upstream body
+    const client401 = createNishAiClient({
+      apiUrl: "https://nishproductions.pages.dev/nishaichat/api/",
+      apiToken: "super-secret-bearer-placeholder",
+      logger,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: "Upstream secret leak: sk-upstream-99999" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+
+    await assert.rejects(
+      () => client401.streamChat({ messages: [{ role: "user", content: "Hi" }] }),
+      (err) => {
+        assert.ok(err instanceof NishAiError);
+        assert.equal(err.status, 401);
+        assert.ok(!err.userMessage.includes("sk-upstream-99999"));
+        assert.ok(!err.userMessage.includes("super-secret-bearer-placeholder"));
+        return true;
+      }
+    );
+
+    // 429 test with Retry-After
+    const client429 = createNishAiClient({
+      apiUrl: "https://nishproductions.pages.dev/nishaichat/api/",
+      apiToken: "super-secret-bearer-placeholder",
+      logger,
+      fetchImpl: async () =>
+        new Response("Upstream raw rate limit dump", {
+          status: 429,
+          headers: { "retry-after": "12" },
+        }),
+    });
+
+    await assert.rejects(
+      () => client429.streamChat({ messages: [{ role: "user", content: "Hi" }] }),
+      (err) => {
+        assert.equal(err.status, 429);
+        assert.equal(err.retryAfterSeconds, 12);
+        assert.match(err.userMessage, /12s/);
+        assert.ok(!err.userMessage.includes("Upstream raw"));
+        return true;
+      }
+    );
+
+    // 502 test
+    const client502 = createNishAiClient({
+      apiUrl: "https://nishproductions.pages.dev/nishaichat/api/",
+      apiToken: "super-secret-bearer-placeholder",
+      logger,
+      fetchImpl: async () =>
+        new Response("<html>502 Bad Gateway nginx internal host</html>", { status: 502 }),
+    });
+
+    await assert.rejects(
+      () => client502.streamChat({ messages: [{ role: "user", content: "Hi" }] }),
+      (err) => {
+        assert.equal(err.status, 502);
+        assert.ok(!err.userMessage.includes("nginx"));
+        return true;
+      }
+    );
+
+    // Timeout test
+    const clientTimeout = createNishAiClient({
+      apiUrl: "https://nishproductions.pages.dev/nishaichat/api/",
+      apiToken: "super-secret-bearer-placeholder",
+      firstByteTimeoutMs: 60,
+      idleTimeoutMs: 60,
+      totalTimeoutMs: 200,
+      logger,
+      fetchImpl: async (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+        }),
+    });
+
+    await assert.rejects(
+      () => clientTimeout.streamChat({ messages: [{ role: "user", content: "Hi" }] }),
+      (err) => {
+        assert.equal(err.code, "TIMEOUT");
+        assert.match(err.userMessage, /timed out/i);
+        return true;
+      }
+    );
+
+    // Ensure logs never contain the secret token
+    for (const line of logSinkLines) {
+      assert.ok(!line.includes("super-secret-bearer-placeholder"));
+      assert.ok(!line.includes("sk-upstream-99999"));
+    }
+
+    assert.equal(
+      redactText("Authorization: Bearer secret123", ["secret123"]),
+      "Authorization: Bearer [REDACTED]"
+    );
+    assert.equal(formatToolStatusLine("search_web", "complete"), "Tool: search_web — completed");
+  });
+
+  it("handles browser-tool handoff gracefully by returning safe fallback continuation", async () => {
+    let callCount = 0;
+    const mockFetch = async (_url, init) => {
+      callCount += 1;
+      const body = JSON.parse(init.body);
+      if (callCount === 1) {
+        return sseResponse([
+          {
+            type: "handoff",
+            continuation: [
+              {
+                role: "assistant",
+                content: null,
+                tool_calls: [{ id: "call_1", type: "function", function: { name: "html_sandbox", arguments: "{}" } }],
+              },
+            ],
+            calls: [{ id: 1, callId: "call_1", name: "html_sandbox", args: {} }],
+          },
+        ]);
+      }
+      assert.equal(body.clientToolResults.length, 1);
+      assert.equal(body.clientToolResults[0].ok, false);
+      return sseResponse([
+        { type: "content", delta: "Here is the HTML code directly instead." },
+        { type: "done" },
+      ]);
+    };
+
+    const client = createNishAiClient({
+      apiUrl: "https://nishproductions.pages.dev/nishaichat/api/",
+      apiToken: "mock-token",
+      fetchImpl: mockFetch,
+    });
+
+    const res = await client.streamChat({
+      messages: [{ role: "user", content: "Open sandbox" }],
+    });
+
+    assert.equal(callCount, 2);
+    assert.equal(res.content, "Here is the HTML code directly instead.");
+    assert.equal(res.tools[0].name, "html_sandbox");
+    assert.equal(res.tools[0].status, "failed");
+  });
+});
