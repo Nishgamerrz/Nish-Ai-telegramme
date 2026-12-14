@@ -1,3 +1,4 @@
+import { createMemoryStore } from "./memoryStore.js";
 import { createBotHandler } from "./bot.js";
 import { loadConfig, loadDotEnvFile } from "./config.js";
 import { createLogger } from "./logger.js";
@@ -12,7 +13,9 @@ const BOT_COMMANDS = [
   { command: "help", description: "Chat and file help" },
   { command: "ask", description: "Ask Nish AI" },
   { command: "clear", description: "Clear temporary context" },
-  { command: "privacy", description: "How temporary context works" },
+  { command: "share", description: "Explicitly share a business record (members only)" },
+  { command: "business", description: "Ask using shared business records (members only)" },
+  { command: "privacy", description: "Privacy and saved memory consent" },
 ];
 
 export async function startApplication(env = process.env) {
@@ -23,9 +26,12 @@ export async function startApplication(env = process.env) {
     secrets: [
       config.telegramBotToken,
       config.apiToken,
+      ...config.databaseUrls,
       config.telegramWebhookSecret,
     ].filter(Boolean),
   });
+
+  const store = config.databaseUrls.length ? await createMemoryStore(config.databaseUrls) : null;
 
   const telegram = createTelegramClient({
     botToken: config.telegramBotToken,
@@ -52,6 +58,7 @@ export async function startApplication(env = process.env) {
 
   const botHandler = createBotHandler({
     config,
+    store,
     aiClient,
     telegram,
     rateLimiter,
@@ -117,6 +124,7 @@ export async function startApplication(env = process.env) {
         await poller.stop();
       }
       await appServer.close();
+      await store?.close();
       logger.info("Graceful shutdown complete");
     } catch (err) {
       logger.error("Error during shutdown", { error: err });

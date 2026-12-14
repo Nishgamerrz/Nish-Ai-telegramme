@@ -34,8 +34,9 @@ await import("../src/nishAiClient.js");
 await import("../src/telegramClient.js");
 await import("../src/rateLimiter.js");
 await import("../src/fileTools.js");
+await import("../src/memoryStore.js");
 await import("../src/bot.js");
 await import("../src/server.js");
 await import("../src/poller.js");
 
-console.log("Build check passed: all ESM modules and memory-only file handling verified (no compile step required).");
+console.log("Build check passed: all ESM modules and optional database memory and RAM-only file handling verified (no compile step required).");
