@@ -1,3 +1,4 @@
+import { createStatelessApi } from "./statelessApi.js";
 import { createWorkspaces, createSessions } from "./workspace.js";
 import { createVirtualCli } from "./virtualCli.js";
 import { createBotHandler } from "./bot.js";
@@ -25,12 +26,15 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     secrets: [
       config.telegramBotToken,
       config.apiToken,
+      config.clientApiToken,
+      config.apiResumeSecret,
       config.virtualCliToken,
       env.CLOUDFLARE_TUNNEL_TOKEN,
       config.telegramWebhookSecret,
     ].filter(Boolean),
   });
 
+  const statelessApi = createStatelessApi({ resumeSecret:config.apiResumeSecret, token:config.clientApiToken, apiUrl:config.apiUrl, apiToken:config.apiToken });
   const workspaces = createWorkspaces({ ttlMs:config.workspaceTtlMs, perFile:config.uploadMaxBytes, perChat:config.workspaceChatBytes, total:config.workspaceTotalBytes });
   const sessions = createSessions({ token:config.virtualCliToken, allowedIds:config.virtualCliIds });
   const virtualCli = createVirtualCli({ sessions, workspaces, hosts:config.curlHosts,
@@ -99,6 +103,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     appServer = serverFactory({
       config,
       botHandler,
+      statelessApi,
       logger,
       webhookPath,
     });
@@ -127,6 +132,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
       shuttingDown = true;
       logger.info("Graceful shutdown initiated", { signal: signalName });
       botHandler.close();
+      statelessApi.close();
       try {
         if (poller) {
           await poller.stop();
@@ -147,6 +153,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     };
   } catch {
     botHandler.close();
+    statelessApi.close();
     await appServer?.close().catch(() => {});
     throw new Error("Bot startup failed; check configuration and outbound service access");
   }

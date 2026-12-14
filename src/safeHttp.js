@@ -12,7 +12,7 @@ export function publicIPv4(address) {
     (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || b === 0 || b === 2 || (b === 88 && c === 99))) ||
     (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113));
 }
-export async function restrictedGet(raw, { hosts = new Set(), resolve = lookup, transport, timeoutMs = 4000, maxBytes = 32768, signal } = {}) {
+export async function restrictedGet(raw, { hosts = new Set(), resolve = lookup, transport, timeoutMs = 4000, maxBytes = 32768, signal, rejectDownloads = false } = {}) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once:true });
@@ -34,7 +34,7 @@ export async function restrictedGet(raw, { hosts = new Set(), resolve = lookup, 
         lookup: (host, options, callback) => callback(null, ...(options?.all ? [[{ address:addresses[0].address, family:4 }]] : [addresses[0].address,4])),
       }, res => {
         const chunks = []; let size = 0;
-        if (res.statusCode < 200 || res.statusCode >= 300 || !/^(text\/|application\/json)/i.test(String(res.headers['content-type'] || '')) ||
+        if ((rejectDownloads && res.headers['content-disposition']) || Number(res.headers['content-length']) > maxBytes || res.statusCode < 200 || res.statusCode >= 300 || !/^(text\/|application\/json)/i.test(String(res.headers['content-type'] || '')) ||
             (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity')) { res.destroy(); reject(new Error()); return; }
         res.on('data', chunk => { size += chunk.length; if (size > maxBytes) { res.destroy(); reject(new Error()); } else chunks.push(chunk); });
         res.on('end', () => resolveResult(Buffer.concat(chunks).toString('utf8')));

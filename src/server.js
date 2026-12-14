@@ -43,6 +43,7 @@ function sendJson(res, statusCode, payload) {
 export function createAppServer({
   config,
   botHandler,
+  statelessApi,
   logger,
   webhookPath = "/telegram/webhook",
 }) {
@@ -56,6 +57,10 @@ export function createAppServer({
     } catch {
       sendJson(res, 400, { ok: false, error: "Bad request" });
       return;
+    }
+
+    if (method === "POST" && pathname === "/v1/chat" && statelessApi) {
+      await statelessApi.handle(req,res); return;
     }
 
     if (method === "GET" && (pathname === "/" || pathname === "/health" || pathname === "/healthz")) {

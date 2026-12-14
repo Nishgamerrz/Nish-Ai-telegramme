@@ -1,7 +1,10 @@
 # Nish AI Telegram: RAM-only bot and restricted Virtual CLI
 
-Node 22.13+ (latest Node 22 patch recommended), native `fetch`/SSE, no runtime npm
-dependencies, no database, no persistent user-data storage. **No bot runtime on
+**New:** [Stateless trusted-client Node API](docs/STATELESS_API.md), including exact
+client-owned CLI handoffs, public page text reading, artifacts and tools-used summaries.
+Use `npm run start:api` for API-only deployment; website chat is unchanged.
+
+Node 22.13+ (latest Node 22 patch recommended), native `fetch`/SSE, a small HTML-parser dependency for the optional API page reader, no database, no persistent user-data storage. **No bot runtime on
 GitHub Actions.** The existing workflow is CI tests only and is unchanged.
 
 ## Run / configure
