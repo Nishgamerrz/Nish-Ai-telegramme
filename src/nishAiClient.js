@@ -205,6 +205,7 @@ export function createNishAiClient({
     memorySummary = "",
     workspaceFiles = [],
     onArtifact,
+    executeTool,
     onContent,
     onToolStatus,
     signal: callerSignal,
@@ -294,6 +295,11 @@ export function createNishAiClient({
           ...(clientToolResults.length ? { clientToolResults } : {}),
         };
 
+        const serializedPayload = JSON.stringify(payload);
+        if (Buffer.byteLength(serializedPayload) > 512000) {
+          clearTimeout(idleTimer);
+          throw new NishAiError("Tool continuation or context is too large. Try a smaller request.", { code:"PAYLOAD_TOO_LARGE" });
+        }
         let response;
         try {
           response = await fetchImpl(apiUrl, {
@@ -303,7 +309,7 @@ export function createNishAiClient({
               "Content-Type": "application/json",
               Accept: "text/event-stream",
             },
-            body: JSON.stringify(payload),
+            body: serializedPayload,
             redirect: "manual",
             signal: masterAbort.signal,
           });
@@ -488,6 +494,9 @@ export function createNishAiClient({
           throw streamError;
         }
 
+        if (handoffEvent && (!Array.isArray(handoffEvent.calls) || !Array.isArray(handoffEvent.continuation) || !handoffEvent.calls.length || handoffEvent.calls.length > 20)) {
+          throw new NishAiError("Nish AI returned an invalid tool handoff. Please try again.", { code:"INVALID_HANDOFF" });
+        }
         if (handoffEvent && Array.isArray(handoffEvent.calls) && Array.isArray(handoffEvent.continuation)) {
           if (round >= MAX_TOOL_CONTINUATIONS) {
             throw new NishAiError(
@@ -499,14 +508,15 @@ export function createNishAiClient({
           for (const call of handoffEvent.calls.slice(0, 20)) {
             await recordToolEvent(call.id, call.name, "running");
             const name = sanitizeToolName(call.name);
-            const args = call.args || {};
-            const files = boundWorkspaceFiles(workspaceFiles);
-            const file = files.find(f => f.filename === (args.filename || args.path));
-            const res = ["read_file", "list_files"].includes(name)
-              ? { id: String(call.callId || call.id || ""), name,
-                  ok: name === "list_files" || Boolean(file),
-                  content: name === "list_files" ? JSON.stringify(files.map(f => f.filename)) : (file?.content || "File not available") }
-              : await executeBrowserToolFallback(call);
+            const valid = typeof call.callId === "string" && /^[A-Za-z0-9_-]{1,120}$/.test(call.callId) &&
+              call.args && typeof call.args === "object" && !Array.isArray(call.args);
+            let result;
+            if (!valid) throw new NishAiError("Nish AI returned an invalid tool call. Please try again.", { code:"INVALID_HANDOFF" });
+            else if (["run_virtual_cli","read_workspace_file","inspect_workspace_tree"].includes(name)) {
+              result = executeTool ? await executeTool({ name, args:call.args }) : { ok:false,error:"CLI disabled or unauthorized" };
+            } else result = await executeBrowserToolFallback(call);
+            const res = { id: String(call.callId || "invalid"), name, ok:result.ok === true,
+              ...(result.ok ? { content: String(result.content || "Completed").slice(0,7000) } : { error:"Unsupported, disabled, blocked or failed tool operation" }) };
             await recordToolEvent(call.id, call.name, res.ok ? "completed" : "failed");
             results.push(res);
           }

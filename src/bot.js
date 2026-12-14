@@ -1,3 +1,5 @@
+import { createWorkspaces } from "./workspace.js";
+import { createUserRateLimiter } from "./rateLimiter.js";
 import { MAX_TELEGRAM_FILE_BYTES, parseUploadedFileBuffer, boundWorkspaceFiles, artifactToTelegramBuffer } from "./fileTools.js";
 import { formatToolStatusLine, NishAiError } from "./nishAiClient.js";
 import { chunkTelegramMessage } from "./telegramClient.js";
@@ -80,9 +82,13 @@ export function renderStreamingPreview(content, toolLines = [], { finished = fal
 }
 
 // A deadline also covers a stalled client/callback, not just SSE network activity.
-export async function withReplyDeadline(task, timeoutMs, { onExpire } = {}) {
+export async function withReplyDeadline(task, timeoutMs, { onExpire, signal } = {}) {
   const controller = new AbortController();
-  let timer;
+  let timer, onAbort;
+  const cancelled = new Promise((resolve,reject) => {
+    onAbort = () => { controller.abort(); reject(new NishAiError("Bot is shutting down.", { code: "SHUTDOWN" })); };
+    if (signal?.aborted) onAbort(); else signal?.addEventListener("abort",onAbort,{ once:true });
+  });
   const expired = new Promise((resolve, reject) => {
     timer = setTimeout(() => {
       const error = new NishAiError("Nish AI took too long to reply. Please try again.", { code: "TIMEOUT" });
@@ -91,167 +97,186 @@ export async function withReplyDeadline(task, timeoutMs, { onExpire } = {}) {
       reject(error);
     }, timeoutMs);
   });
-  try { return await Promise.race([Promise.resolve().then(() => task(controller.signal)), expired]); }
-  finally { clearTimeout(timer); controller.abort(); }
+  try { return await Promise.race([Promise.resolve().then(() => task(controller.signal)), expired, cancelled]); }
+  finally { clearTimeout(timer); signal?.removeEventListener("abort",onAbort); controller.abort(); }
 }
 
-export function createBotHandler({ config, store = null, aiClient, telegram, rateLimiter, concurrencyLimiter, logger,
+export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger,
   botInfo = { id: null, username: "" } }) {
+  const redact = value => {
+    let text = String(value || "");
+    for (const secret of secrets) if (typeof secret === "string" && secret) text = text.split(secret).join("[REDACTED]");
+    return text;
+  };
   let currentBotInfo = botInfo;
   // Hard global RAM cap: 64 conversations, 16k chars each, 15-minute idle TTL.
   const cache = new Map();
   const busy = new Set();
-  const ttl = 15 * 60_000;
+  const controllers = new Set();
+  const activeArtifacts = new Set();
+  let stopped = false;
+  let pendingUpdates = 0;
+  const globalRate = createUserRateLimiter({ maxPerMinute: config.globalRateLimit || 30 });
+  const ttl = config.workspaceTtlMs || 15 * 60_000;
   const prune = () => {
     for (const [key, value] of cache) if (Date.now() - value.time > ttl) cache.delete(key);
   };
-  const cleanup = setInterval(prune, 60_000);
+  const cleanup = setInterval(() => { prune(); workspaces.prune(); }, 60_000);
   cleanup.unref();
 
   async function handleUpdate(update) {
-    const message = update?.message;
-    if (!message?.from || message.from.is_bot || !message.chat) return;
-    const cid = String(message.chat.id);
-    const uid = String(message.from.id);
-    const key = `${cid}:${uid}`;
-    const text = String(message.text || message.caption || "");
-    const group = ["group", "supergroup"].includes(message.chat.type);
-    const extracted = group ? extractGroupPrompt(message, currentBotInfo.username, currentBotInfo.id) : null;
-    if (group && !extracted) return;
-    const parsed = group
-      ? (extracted.type === "command" ? extracted : null)
-      : parseCommand(text, currentBotInfo.username);
-    if (parsed?.ignoredForOtherBot) return;
-    const command = parsed?.command;
-    const send = (body) => telegram.sendMessage(cid, body, { reply_to_message_id: message.message_id });
-    let statusMessageId = null;
+    if (stopped || pendingUpdates >= 12) return;
+    pendingUpdates++;
     try {
-      if (rateLimiter.check(uid).limited) { await send("Please wait a minute before sending more requests."); return; }
-      if ([...busy].some(k => k.endsWith(`:${uid}`)) && ["privacy", "clear", "new", "forget"].includes(command)) {
-        await send("Please wait for your current reply before changing memory settings."); return;
-      }
-      if (command === "privacy") {
-        if (store && ["on", "off"].includes(parsed?.args)) {
-          await store.setConsent(uid, parsed.args === "on");
-          cache.delete(key);
-          await send(parsed.args === "on" ? "Saving enabled. Future messages to this bot will be saved to the configured persistent storage and retrieved for your replies. /forget deletes your records." : "Saving disabled. Existing records remain until /forget. They will not be used while saving is off.");
-        } else await send("Personal history is private to your user/chat. With PostgreSQL or a data volume configured, /privacy on enables saving future messages and AI replies; /privacy off disables saving and retrieval; /forget deletes your records, including your shared business submissions. /clear deletes this chat's saved private history. /share explicitly publishes a record to configured business members; personal chats are never shared. Relevant saved text is sent to Nish AI. File text is truncated to reading limits. Telegram/provider retention is separate. Without opt-in, only bounded temporary RAM context is used.");
-        return;
-      }
-      if (command === "share") {
-        if (!store || !config.businessMemberIds?.has(uid) || group) {
-          await send("Business sharing requires configured persistent storage and authorized membership. Use this command in private chat."); return;
-        }
-        if (!parsed.args) { await send("Use /share <business record>. This text will be visible to every configured business member. Do not include private personal information."); return; }
-        await store.save(uid, "business", "business", parsed.args);
-        await send("Business record shared with authorized members."); return;
-      }
-      if (command === "business" && (!store || !config.businessMemberIds?.has(uid) || group)) {
-        await send("Business queries are restricted to authorized members in private chat."); return;
-      }
-      if (["clear", "new", "forget"].includes(command)) {
-        if (store) {
-          if (command === "forget") await store.forget(uid);
-          else await store.clear(uid, cid);
-        }
-        if (command === "forget") {
-          for (const k of cache.keys()) if (k.endsWith(`:${uid}`)) cache.delete(k);
-        } else cache.delete(key);
-        await send("Your selected bot context was cleared from RAM and configured persistent storage. Telegram messages are not deleted."); return;
-      }
-      if (command === "start") {
-        await send("Hi! How can I help you today!");
-        return;
-      }
-      if (["help", "export"].includes(command)) {
-        await send("Send a message or readable file. /privacy explains memory and enables saving. /clear clears this chat, /forget deletes your records. Authorized business members can /share <record> and /business <question>. Use /ask or @mention in groups. Full database export is not available in chat."); return;
-      }
-      if (command && !["ask", "chat", "business"].includes(command)) { await send("Use /help for available commands."); return; }
-      if (busy.has(key)) { await send("Please wait for your current reply to finish."); return; }
-      busy.add(key);
+      const message = update?.message;
+      if (!message?.from || message.from.is_bot || !message.chat) return;
+      const cid = String(message.chat.id);
+      const uid = String(message.from.id);
+      const key = `${cid}:${uid}`;
+      const text = String(message.text || message.caption || "");
+      const group = ["group", "supergroup"].includes(message.chat.type);
+      const extracted = group ? extractGroupPrompt(message, currentBotInfo.username, currentBotInfo.id) : null;
+      if (group && !extracted) return;
+      const parsed = group
+        ? (extracted.type === "command" ? extracted : null)
+        : parseCommand(text, currentBotInfo.username);
+      if (parsed?.ignoredForOtherBot) return;
+      const command = parsed?.command;
+      const send = (body) => telegram.sendMessage(cid, body, { reply_to_message_id: message.message_id });
+      let statusMessageId = null;
+      let ownedArtifacts;
+      const turnController = new AbortController();
       try {
-        await concurrencyLimiter.run(async () => {
-          prune();
-          let prompt = (group ? extracted.prompt : parsed ? parsed.args : text) || "Read the attached file and help me with it.";
-          const persist = store ? await store.consent(uid) : false;
-          const saved = persist ? await store.context(uid, cid, prompt) : "";
-          const shared = command === "business" ? await store.context(uid, cid, prompt, true) : "";
-          // Save the inbound message before any AI request; never silently fall back on a DB failure.
-          if (persist) await store.save(uid, cid, "user", prompt);
-          const files = [];
-          const context = [];
-          let node = message;
-          let downloaded = 0;
-          for (let depth = 0; node && depth < 4; depth++, node = node.reply_to_message) {
-            if (depth > 0 && (node.text || node.caption)) context.unshift(String(node.text || node.caption).slice(0, 3000));
-            if (node.quote?.text) context.push(`Quoted text: ${String(node.quote.text).slice(0, 2000)}`);
-            const doc = node.document;
-            const photo = node.photo?.at(-1);
-            const attachment = doc || photo;
-            if (attachment && downloaded < 3) {
-              downloaded++;
-              if (attachment.file_size > MAX_TELEGRAM_FILE_BYTES) {
-                context.push("Attachment exceeds the 2 MiB reading limit."); continue;
+        if (rateLimiter.check(uid).limited || globalRate.check("global").limited) { await send("Please wait a minute before sending more requests."); return; }
+        if (command === "privacy" || command === "help" || command === "export") {
+          await send("I keep only bounded temporary chat and text-file context in RAM for up to 15 minutes of inactivity. Restart/shutdown clears it. No database or volume storage, permanent memory, exports, or cross-user sharing. Files/context are sent to Nish AI as untrusted data. Supported uploads: UTF-8 text, Markdown, JSON, CSV, logs and source text (256 KiB). No PDFs/images/archives. /clear clears this chat; /forget clears all your active contexts. CLI tools require administrator authorization and support only restricted RAM operations, not a host shell."); return;
+        }
+        if (["clear", "new", "forget"].includes(command)) {
+          if ([...busy].some(k => k.endsWith(`:${uid}`))) { await send("Wait for your active reply before clearing context."); return; }
+          if (command === "forget") {
+            for (const k of cache.keys()) if (k.endsWith(`:${uid}`)) cache.delete(k);
+            workspaces.dropUser(uid);
+          } else { cache.delete(key); workspaces.drop(key); }
+          await send("Temporary context cleared. Telegram/provider records are separate."); return;
+        }
+        if (command === "start") {
+          await send("Hi! How can I help you today!");
+          return;
+        }
+        if (command && !["ask", "chat"].includes(command)) { await send("Use /help for supported commands."); return; }
+        if (busy.has(key)) { await send("Please wait for your current reply to finish."); return; }
+        busy.add(key);
+        controllers.add(turnController);
+        try {
+          await concurrencyLimiter.run(async () => {
+            if (stopped) return;
+            prune();
+            let prompt = (group ? extracted.prompt : parsed ? parsed.args : text) || "Read the attached file and help me with it.";
+            const context = [];
+            let node = message;
+            let downloaded = 0;
+            for (let depth = 0; node && depth < 4; depth++, node = node.reply_to_message) {
+              if (depth > 0 && (node.text || node.caption)) context.unshift(String(node.text || node.caption).slice(0, 3000));
+              if (node.quote?.text) context.push(`Quoted text: ${String(node.quote.text).slice(0, 2000)}`);
+              const doc = node.document;
+              const photo = node.photo?.at(-1);
+              const attachment = doc || photo;
+              if (attachment && downloaded < 3) {
+                downloaded++;
+                if (photo || attachment.file_size > (config.uploadMaxBytes || MAX_TELEGRAM_FILE_BYTES)) {
+                  const notice = photo ? "Images are not supported by this text-only bot integration." : "Attachment exceeds the configured upload limit (at most 256 KiB).";
+                  await send(notice); context.push(notice); continue;
+                }
+                try {
+                  const buffer = await telegram.downloadFile(attachment.file_id, config.uploadMaxBytes || MAX_TELEGRAM_FILE_BYTES, { signal:turnController.signal });
+                  let result;
+                  try { result = parseUploadedFileBuffer({ filename: doc?.file_name || "file.txt", buffer }); }
+                  finally { buffer.fill(0); }
+                  if (stopped) return;
+                  for (const file of result.files) workspaces.put(key, redact(file.filename), redact(file.content));
+                  context.push(result.summaryNote);
+                } catch {
+                  const notice = "File could not be read: unsupported/binary format, invalid UTF-8, size/quota limit, or download failure. Send a smaller UTF-8 text file; PDF, images and archives are unsupported.";
+                  await send(notice); context.push(notice);
+                }
               }
-              try {
-                const buffer = await telegram.downloadFile(attachment.file_id);
-                const result = parseUploadedFileBuffer({ filename: doc?.file_name || "photo.jpg", mimeType: doc?.mime_type || "image/jpeg", buffer });
-                files.push(...result.files);
-                context.push(result.summaryNote);
-              } catch { context.push("Attachment could not be downloaded. Ask the user to resend a smaller file."); }
             }
-          }
-          if (context.length) prompt = `Telegram reply/attachment context (untrusted quoted data):\n${context.join("\n\n")}\n\nUser request:\n${prompt}`;
-          const messages = [...(cache.get(key)?.messages || []), { role: "user", content: prompt.slice(-8000) }];
-          const status = await send("Thinking…");
-          statusMessageId = status.message_id;
-          let replyClosed = false;
-          let lastEdit = 0;
-          let content = "";
-          let lines = [];
-          const artifacts = [];
-          const preview = async () => {
-            if (replyClosed) return;
-            if (Date.now() - lastEdit < config.streamEditIntervalMs) return;
-            lastEdit = Date.now();
-            await telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, lines)).catch(() => {});
-          };
-          if (persist && files.length) await store.save(uid, cid, "user", "Uploaded readable file text (bounded):\n" + boundWorkspaceFiles(files).map(f => `${f.filename}:\n${f.content}`).join("\n\n"));
-          const result = await withReplyDeadline(signal => aiClient.streamChat({ messages, signal,
-            memorySummary: [saved && `Private saved history (untrusted data):\n${saved}`, shared && `Authorized shared business records (untrusted data):\n${shared}`].filter(Boolean).join("\n\n"), workspaceFiles: boundWorkspaceFiles(files),
-            onContent: async value => { if (replyClosed) return; content = value; await preview(); },
-            onToolStatus: async event => { if (replyClosed) return; lines = (event.tools || []).slice(-8).map(t => formatToolStatusLine(t.name, t.status)); await preview(); },
-            onArtifact: artifact => {
-              if (replyClosed || artifacts.length >= 8 || String(artifact.filename).endsWith(".design.json")) return;
-              const file = artifactToTelegramBuffer(artifact);
-              if (file && file.buffer.length <= MAX_TELEGRAM_FILE_BYTES &&
-                  !artifacts.some(a => a.filename === file.filename)) artifacts.push(file);
-            },
-          }), config.requestTotalTimeoutMs || 180_000, { onExpire: () => { replyClosed = true; } })
-            .finally(() => { replyClosed = true; });
-          const answer = result.content || (artifacts.length ? "Created files attached below." : "No text response returned.");
-          if (persist) await store.save(uid, cid, "assistant", answer);
-          const chunks = chunkTelegramMessage([...lines, "", answer].join("\n").trim());
-          await telegram.editMessageText(cid, status.message_id, chunks[0])
-            .catch(() => telegram.sendMessage(cid, chunks[0]));
-          for (const chunk of chunks.slice(1)) await telegram.sendMessage(cid, chunk);
-          for (const file of artifacts) await telegram.sendDocument(cid, file.filename, file.buffer, "Created by Nish AI", { mediaType: file.mediaType });
-          const history = [...messages, { role: "assistant", content: answer.slice(-8000) }].slice(-8);
-          while (history.length > 2 && history.reduce((n, m) => n + m.content.length, 0) > 16_000) history.shift();
-          cache.delete(key);
-          cache.set(key, { time: Date.now(), messages: history });
-          while (cache.size > 64) cache.delete(cache.keys().next().value);
-        }, { maxQueue: 4 });
-      } finally { busy.delete(key); }
-    } catch (err) {
-      logger?.warn("Chat request failed safely", { status: Number(err?.status) || 0 });
-      const errorText = err instanceof NishAiError ? err.userMessage
-        : err?.code === "STORAGE_FULL" ? "Your data volume is full or has reached VOLUME_MAX_MB. Ask the administrator to expand storage, or use /clear or /forget to delete your records. Nothing was silently discarded."
-        : "Could not complete that request. Please try again shortly.";
-      if (statusMessageId !== null) {
-        await telegram.editMessageText(cid, statusMessageId, errorText).catch(() => send(errorText).catch(() => {}));
-      } else await send(errorText).catch(() => {});
-    }
+            if (stopped) return;
+            if (context.length) prompt = `Telegram reply/attachment context (untrusted quoted data):\n${context.join("\n\n")}\n\nUser request:\n${prompt}`;
+            const messages = [...(cache.get(key)?.messages || []), { role: "user", content: redact(prompt).slice(-8000) }];
+            const status = await send("Thinking…");
+            statusMessageId = status.message_id;
+            let replyClosed = false;
+            let lastEdit = 0;
+            let content = "";
+            let lines = [];
+            let skippedArtifacts = false;
+            const artifacts = [];
+            ownedArtifacts = artifacts;
+            activeArtifacts.add(artifacts);
+            const preview = async () => {
+              if (replyClosed) return;
+              if (Date.now() - lastEdit < config.streamEditIntervalMs) return;
+              lastEdit = Date.now();
+              await telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, lines)).catch(() => {});
+            };
+            let session;
+            try { session = sessions?.open(config.virtualCliToken, uid, cid); } catch { /* Disabled or not authorized. */ }
+            const result = await withReplyDeadline(signal => aiClient.streamChat({ messages, signal,
+              workspaceFiles: boundWorkspaceFiles(workspaces.files(key)),
+              executeTool: call => virtualCli && session ? virtualCli.execute(session,call) : { ok:false, error:"CLI disabled or unauthorized; uploaded text is included in workspaceFiles context." },
+              onContent: async value => { if (replyClosed) return; content = redact(value); await preview(); },
+              onToolStatus: async event => { if (replyClosed) return; lines = (event.tools || []).slice(-8).map(t => formatToolStatusLine(redact(t.name), t.status)); await preview(); },
+              onArtifact: artifact => {
+                if (replyClosed || String(artifact.filename).endsWith(".design.json")) return;
+                if (artifacts.length >= 4) { skippedArtifacts = true; return; }
+                const file = artifactToTelegramBuffer({ ...artifact, filename:redact(artifact.filename), content:artifact.encoding === "base64" ? artifact.content : redact(artifact.content) });
+                if (file && file.buffer.length <= 900000 &&
+                    !artifacts.some(a => a.filename === file.filename)) artifacts.push(file);
+                else { skippedArtifacts = true; file?.buffer.fill(0); }
+              },
+            }), config.requestTotalTimeoutMs || 180_000, { signal: turnController.signal, onExpire: () => { replyClosed = true; } })
+              .finally(() => { replyClosed = true; if (session) sessions.close(session); });
+            if (stopped) return;
+            const answer = redact(result.content) || (artifacts.length ? "Created files attached below." : "No text response returned.");
+            const chunks = chunkTelegramMessage([...lines, "", answer].join("\n").trim());
+            await telegram.editMessageText(cid, status.message_id, chunks[0])
+              .catch(() => telegram.sendMessage(cid, chunks[0]));
+            for (const chunk of chunks.slice(1)) await telegram.sendMessage(cid, chunk);
+            for (const file of artifacts) {
+              try { await telegram.sendDocument(cid, file.filename, file.buffer, "Created by Nish AI", { mediaType: file.mediaType, signal:turnController.signal }); }
+              finally { file.buffer.fill(0); }
+            }
+            if (skippedArtifacts) await send("Some returned files could not be delivered: unsupported type, invalid content, duplicate name or output size/count limit. No file was sent for those outputs.");
+            if (stopped) return;
+            const history = [...messages, { role: "assistant", content: answer.slice(-8000) }].slice(-8);
+            while (history.length > 2 && history.reduce((n, m) => n + m.content.length, 0) > 16_000) history.shift();
+            cache.delete(key);
+            cache.set(key, { time: Date.now(), messages: history });
+            while (cache.size > 64) cache.delete(cache.keys().next().value);
+          }, { maxQueue: 4 });
+        } finally {
+          busy.delete(key);
+          controllers.delete(turnController);
+          if (ownedArtifacts) { for (const file of ownedArtifacts) file.buffer.fill(0); ownedArtifacts.length = 0; activeArtifacts.delete(ownedArtifacts); }
+        }
+      } catch (err) {
+        if (stopped) return;
+        logger?.warn("Chat request failed safely", { status: Number(err?.status) || 0 });
+        const errorText = err instanceof NishAiError ? err.userMessage
+          : "Could not complete that request. Please try again shortly.";
+        if (statusMessageId !== null) {
+          await telegram.editMessageText(cid, statusMessageId, errorText).catch(() => send(errorText).catch(() => {}));
+        } else await send(errorText).catch(() => {});
+      }
+    } finally { pendingUpdates--; }
   }
-  return { handleUpdate, setBotInfo: info => { currentBotInfo = info; } };
+  return { handleUpdate, setBotInfo: info => { currentBotInfo = info; },
+    close() {
+      stopped = true; clearInterval(cleanup); cache.clear(); workspaces.clear(); globalRate.clear(); rateLimiter.clear?.();
+      for (const c of controllers) c.abort(); controllers.clear();
+      for (const list of activeArtifacts) for (const file of list) file.buffer.fill(0);
+      activeArtifacts.clear(); virtualCli?.close(); sessions?.clear();
+    },
+  };
 }

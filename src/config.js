@@ -1,4 +1,3 @@
-import { databaseUrls } from "./memoryStore.js";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -100,11 +99,18 @@ export function loadConfig(env = process.env) {
     throw new Error("TELEGRAM_WEBHOOK_SECRET may only contain A-Z, a-z, 0-9, _ and - (1-256 chars).");
   }
 
+  if (modeRaw === "webhook" && !webhookSecret) throw new Error("TELEGRAM_WEBHOOK_SECRET is required for webhook mode.");
+
   return Object.freeze({
-    dataVolumePath: String(env.DATA_VOLUME_PATH || "").trim(),
-    volumeMaxMb: parseBoundedInt(env.VOLUME_MAX_MB, 64, 8, 1024, "VOLUME_MAX_MB"),
-    databaseUrls: databaseUrls(env),
-    businessMemberIds: parseOwnerIds(env.BUSINESS_MEMBER_IDS),
+    workspaceTtlMs: parseBoundedInt(env.WORKSPACE_TTL_SECONDS, 900, 60, 900, "WORKSPACE_TTL_SECONDS") * 1000,
+    uploadMaxBytes: parseBoundedInt(env.UPLOAD_MAX_BYTES, 262144, 1024, 262144, "UPLOAD_MAX_BYTES"),
+    workspaceChatBytes: parseBoundedInt(env.WORKSPACE_CHAT_BYTES, 524288, 262144, 524288, "WORKSPACE_CHAT_BYTES"),
+    workspaceTotalBytes: parseBoundedInt(env.WORKSPACE_TOTAL_BYTES, 8388608, 524288, 8388608, "WORKSPACE_TOTAL_BYTES"),
+    globalRateLimit: parseBoundedInt(env.GLOBAL_RATE_LIMIT_PER_MINUTE, 30, 1, 60, "GLOBAL_RATE_LIMIT_PER_MINUTE"),
+    virtualCliToken: String(env.VIRTUAL_CLI_API_TOKEN || "").trim(),
+    virtualCliIds: parseOwnerIds(env.VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS),
+    curlHosts: new Set(String(env.VIRTUAL_CLI_CURL_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(s => /^[a-z0-9.-]+$/.test(s))),
+    tunnelConfigured: Boolean(env.CLOUDFLARE_TUNNEL_TOKEN),
     telegramBotToken,
     telegramApiBase: String(env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, ""),
     telegramMode: modeRaw,
@@ -115,7 +121,7 @@ export function loadConfig(env = process.env) {
     ownerTelegramIds: parseOwnerIds(env.OWNER_TELEGRAM_IDS),
     host: String(env.HOST || "0.0.0.0").trim() || "0.0.0.0",
     port: parseBoundedInt(env.PORT, 3000, 0, 65535, "PORT"),
-    maxConcurrentChats: parseBoundedInt(env.MAX_CONCURRENT_CHATS, 2, 1, 4, "MAX_CONCURRENT_CHATS"),
+    maxConcurrentChats: parseBoundedInt(env.MAX_CONCURRENT_CHATS, 1, 1, 2, "MAX_CONCURRENT_CHATS"),
     userRateLimitPerMinute: parseBoundedInt(env.USER_RATE_LIMIT_PER_MINUTE, 10, 1, 120, "USER_RATE_LIMIT_PER_MINUTE"),
     recentMessageWindow: parseBoundedInt(env.RECENT_MESSAGE_WINDOW, 16, 4, 60, "RECENT_MESSAGE_WINDOW"),
     streamEditIntervalMs: parseBoundedInt(env.STREAM_EDIT_INTERVAL_MS, 1200, 400, 10000, "STREAM_EDIT_INTERVAL_MS"),

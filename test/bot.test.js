@@ -11,7 +11,7 @@ function harness() {
     sendMessage: async (id, text) => { sent.push(text); return { message_id: sent.length }; },
     editMessageText: async (id, mid, text) => edits.push(text),
     downloadFile: async () => Buffer.from('a,b\n1,2'),
-    sendDocument: async (id, name, bytes) => documents.push({ name, bytes }),
+    sendDocument: async (id, name, bytes) => documents.push({ name, bytes: Buffer.from(bytes) }),
   };
   const bot = createBotHandler({ config: { streamEditIntervalMs: 400 }, telegram,
     rateLimiter: createUserRateLimiter({ maxPerMinute: 20 }),
@@ -69,4 +69,30 @@ it('health works without a database and webhooks require a secret', async () => 
     assert.equal((await fetch(`${url}/telegram/webhook`, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'test' }, body: '{}' })).status, 200);
     assert.equal(handled, 1);
   } finally { await app.close(); }
+});
+
+it('keeps uploaded contents for a follow-up, isolates other users and clears on shutdown', async () => {
+  const h = harness();
+  await h.update('', { document: { file_id:'fake', file_name:'data.csv' } });
+  await h.update('read again');
+  assert.equal(h.calls[1].workspaceFiles[0].content, 'a,b\n1,2');
+  await h.update('do you see my file?', { from:{ id:12 } });
+  assert.deepEqual(h.calls[2].workspaceFiles, []);
+  h.bot.close(); await h.update('after shutdown'); assert.equal(h.calls.length, 3);
+});
+it('reports unsupported uploads instead of claiming they were read', async () => {
+  const h = harness();
+  await h.update('read', { document:{ file_id:'fake', file_name:'document.pdf' } });
+  assert.ok(h.sent.some(t => t.includes('unsupported')));
+  assert.deepEqual(h.calls[0].workspaceFiles, []);
+  h.bot.close();
+});
+it('bounds global chat admission across users without saving rejected context',async()=>{
+  let calls=0;const sent=[];
+  const bot=createBotHandler({config:{globalRateLimit:1},rateLimiter:createUserRateLimiter(),concurrencyLimiter:createConcurrencyLimiter(),
+    telegram:{sendMessage:async(c,t)=>{sent.push(t);return{message_id:1};},editMessageText:async()=>{}},
+    aiClient:{streamChat:async()=>{calls++;return{content:'ok'};}},
+  });
+  const update=id=>bot.handleUpdate({message:{message_id:1,from:{id},chat:{id,type:'private'},text:'hi'}});
+  await update(1);await update(2);assert.equal(calls,1);assert.match(sent.at(-1),/wait a minute/);bot.close();
 });

@@ -1,5 +1,5 @@
-import { createVolumeStore } from "./volumeStore.js";
-import { createMemoryStore } from "./memoryStore.js";
+import { createWorkspaces, createSessions } from "./workspace.js";
+import { createVirtualCli } from "./virtualCli.js";
 import { createBotHandler } from "./bot.js";
 import { loadConfig, loadDotEnvFile } from "./config.js";
 import { createLogger } from "./logger.js";
@@ -14,12 +14,10 @@ const BOT_COMMANDS = [
   { command: "help", description: "Chat and file help" },
   { command: "ask", description: "Ask Nish AI" },
   { command: "clear", description: "Clear temporary context" },
-  { command: "share", description: "Explicitly share a business record (members only)" },
-  { command: "business", description: "Ask using shared business records (members only)" },
-  { command: "privacy", description: "Privacy and saved memory consent" },
+  { command: "privacy", description: "Temporary context and privacy" },
 ];
 
-export async function startApplication(env = process.env) {
+export async function startApplication(env = process.env, { telegramFactory = createTelegramClient, aiFactory = createNishAiClient, serverFactory = createAppServer } = {}) {
   loadDotEnvFile();
   const config = loadConfig(env);
 
@@ -27,22 +25,25 @@ export async function startApplication(env = process.env) {
     secrets: [
       config.telegramBotToken,
       config.apiToken,
-      ...config.databaseUrls,
+      config.virtualCliToken,
+      env.CLOUDFLARE_TUNNEL_TOKEN,
       config.telegramWebhookSecret,
     ].filter(Boolean),
   });
 
-  const store = config.databaseUrls.length ? await createMemoryStore(config.databaseUrls)
-    : config.dataVolumePath ? await createVolumeStore(config.dataVolumePath, { maxBytes: config.volumeMaxMb * 1024 * 1024 }) : null;
-  logger.info("Memory backend selected", { backend: config.databaseUrls.length ? "postgresql" : config.dataVolumePath ? "volume-sqlite" : "temporary-ram" });
+  const workspaces = createWorkspaces({ ttlMs:config.workspaceTtlMs, perFile:config.uploadMaxBytes, perChat:config.workspaceChatBytes, total:config.workspaceTotalBytes });
+  const sessions = createSessions({ token:config.virtualCliToken, allowedIds:config.virtualCliIds });
+  const virtualCli = createVirtualCli({ sessions, workspaces, hosts:config.curlHosts,
+    secrets:[config.virtualCliToken, config.telegramBotToken, config.apiToken, env.CLOUDFLARE_TUNNEL_TOKEN].filter(Boolean) });
+  if (config.tunnelConfigured) logger.warn("Tunnel configuration ignored: internal CLI requires no tunnel; no tunnel process is started");
 
-  const telegram = createTelegramClient({
+  const telegram = telegramFactory({
     botToken: config.telegramBotToken,
     apiBase: config.telegramApiBase,
     logger,
   });
 
-  const aiClient = createNishAiClient({
+  const aiClient = aiFactory({
     apiUrl: config.apiUrl,
     apiToken: config.apiToken,
     firstByteTimeoutMs: config.requestFirstByteTimeoutMs,
@@ -61,7 +62,8 @@ export async function startApplication(env = process.env) {
 
   const botHandler = createBotHandler({
     config,
-    store,
+    workspaces, sessions, virtualCli,
+    secrets:[config.telegramBotToken, config.apiToken, config.virtualCliToken, env.CLOUDFLARE_TUNNEL_TOKEN].filter(Boolean),
     aiClient,
     telegram,
     rateLimiter,
@@ -69,77 +71,85 @@ export async function startApplication(env = process.env) {
     logger,
   });
 
-  const me = await telegram.getMe();
-  botHandler.setBotInfo({ id: me?.id, username: me?.username || "" });
-  logger.info("Authenticated with Telegram Bot API", {
-    botId: me?.id,
-    username: me?.username,
-  });
-
-  await telegram.setMyCommands(BOT_COMMANDS).catch((err) => {
-    logger.warn("Could not register bot command menu", { error: err });
-  });
-
-  let webhookPath = "/telegram/webhook";
-  if (config.telegramMode === "webhook" && config.telegramWebhookUrl) {
-    try {
-      const parsed = new URL(config.telegramWebhookUrl);
-      if (parsed.pathname && parsed.pathname !== "/") {
-        webhookPath = parsed.pathname;
-      }
-    } catch {
-      // Validated in loadConfig
-    }
-  }
-
-  const appServer = createAppServer({
-    config,
-    botHandler,
-    logger,
-    webhookPath,
-  });
-
-  await appServer.listen();
-
-  let poller = null;
-  if (config.telegramMode === "webhook") {
-    await telegram.setWebhook({
-      url: config.telegramWebhookUrl,
-      secretToken: config.telegramWebhookSecret,
+  let appServer, poller;
+  try {
+    const me = await telegram.getMe();
+    botHandler.setBotInfo({ id: me?.id, username: me?.username || "" });
+    logger.info("Authenticated with Telegram Bot API", {
+      botId: me?.id,
+      username: me?.username,
     });
-    logger.info("Telegram webhook registered", { webhookPath });
-  } else {
-    poller = createPollingRunner({
-      telegram,
+
+    await telegram.setMyCommands(BOT_COMMANDS).catch((err) => {
+      logger.warn("Could not register bot command menu", { status:Number(err?.status) || 0 });
+    });
+
+    let webhookPath = "/telegram/webhook";
+    if (config.telegramMode === "webhook" && config.telegramWebhookUrl) {
+      try {
+        const parsed = new URL(config.telegramWebhookUrl);
+        if (parsed.pathname && parsed.pathname !== "/") {
+          webhookPath = parsed.pathname;
+        }
+      } catch {
+        // Validated in loadConfig
+      }
+    }
+
+    appServer = serverFactory({
+      config,
       botHandler,
       logger,
+      webhookPath,
     });
-    await poller.start();
-  }
 
-  let shuttingDown = false;
-  async function shutdown(signalName = "SIGTERM") {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    logger.info("Graceful shutdown initiated", { signal: signalName });
-    try {
-      if (poller) {
-        await poller.stop();
-      }
-      await appServer.close();
-      await store?.close();
-      logger.info("Graceful shutdown complete");
-    } catch (err) {
-      logger.error("Error during shutdown", { error: err });
+    await appServer.listen();
+
+    poller = null;
+    if (config.telegramMode === "webhook") {
+      await telegram.setWebhook({
+        url: config.telegramWebhookUrl,
+        secretToken: config.telegramWebhookSecret,
+      });
+      logger.info("Telegram webhook registered", { webhookPath });
+    } else {
+      poller = createPollingRunner({
+        telegram,
+        botHandler,
+        logger,
+      });
+      await poller.start();
     }
-  }
 
-  return {
-    config,
-    appServer,
-    poller,
-    shutdown,
-  };
+    let shuttingDown = false;
+    async function shutdown(signalName = "SIGTERM") {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      logger.info("Graceful shutdown initiated", { signal: signalName });
+      botHandler.close();
+      try {
+        if (poller) {
+          await poller.stop();
+        }
+        await appServer.close();
+
+        logger.info("Graceful shutdown complete");
+      } catch (err) {
+        logger.error("Error during shutdown", { status:Number(err?.status) || 0 });
+      }
+    }
+
+    return {
+      config,
+      appServer,
+      poller,
+      shutdown,
+    };
+  } catch {
+    botHandler.close();
+    await appServer?.close().catch(() => {});
+    throw new Error("Bot startup failed; check configuration and outbound service access");
+  }
 }
 
 const isDirectRun =
@@ -159,7 +169,7 @@ if (isDirectRun) {
         ts: new Date().toISOString(),
         level: "error",
         msg: "Failed to start Nish AI Telegram Bot",
-        error: String(err?.message || "Startup error").slice(0, 300),
+        error: "Check required configuration and outbound service access; details withheld for safety",
       })
     );
     process.exit(1);

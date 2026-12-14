@@ -59,7 +59,7 @@ export function createAppServer({
     }
 
     if (method === "GET" && (pathname === "/" || pathname === "/health" || pathname === "/healthz")) {
-      sendJson(res, 200, { ok: true, service: "nish-ai-telegramme", mode: config.telegramMode, storage: config.databaseUrls?.length ? "postgresql" : config.dataVolumePath ? "volume-sqlite" : "memory-only" });
+      sendJson(res, 200, { ok: true, service: "nish-ai-telegramme", mode: config.telegramMode, storage: "memory-only" });
       return;
     }
 
@@ -92,7 +92,7 @@ export function createAppServer({
       // Acknowledge webhook promptly so Telegram doesn't retry while streaming AI reply
       sendJson(res, 200, { ok: true });
       void botHandler.handleUpdate(update).catch((err) => {
-        logger?.error("Webhook update processing error", { error: err });
+        logger?.error("Webhook update processing error", { status:Number(err?.status) || 0 });
       });
       return;
     }
@@ -115,6 +115,10 @@ export function createAppServer({
       });
     });
   }
+
+  server.requestTimeout = 10000;
+  server.headersTimeout = 10000;
+  server.maxConnections = 32;
 
   function close() {
     return new Promise((resolve) => {
