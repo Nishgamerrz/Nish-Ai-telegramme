@@ -109,3 +109,14 @@ it('enforces a global CLI rate across different authorized users',async()=>{
   }
   cli.close();
 });
+
+it('optional membership restrictions still apply with a generated startup credential', async () => {
+  const { loadConfig } = await import('../src/config.js');
+  const config = loadConfig({TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'short_ok',VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS:'1'});
+  const sessions = createSessions({token:config.virtualCliToken,allowedIds:config.virtualCliIds});
+  assert.throws(()=>sessions.open(config.virtualCliToken,'2','10'));
+  assert.throws(()=>sessions.open('wrong','1','10'));
+  assert.throws(()=>sessions.open(config.virtualCliToken,'1:2','10'));
+  const id=sessions.open(config.virtualCliToken,'1','10');assert.equal(sessions.key(id),'10:1');
+  sessions.clear();assert.throws(()=>sessions.key(id));
+});

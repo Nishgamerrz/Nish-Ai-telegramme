@@ -33,7 +33,8 @@ export function createSessions({ token = '', allowedIds = new Set(), ttlMs = 120
   return {
     open(credential, uid, cid) {
       prune();
-      if (!token || !equal(credential) || !allowedIds.has(String(uid)) || sessions.size >= 64) throw new Error('CLI unauthorized or disabled');
+      if (!/^-?\d{1,20}$/.test(String(cid)) || !/^\d{1,20}$/.test(String(uid))) throw new Error('Invalid Telegram scope');
+      if (!token || !equal(credential) || (allowedIds !== null && !allowedIds.has(String(uid))) || sessions.size >= 64) throw new Error('CLI unauthorized or disabled');
       const id = randomBytes(24).toString('hex'); sessions.set(id,{ key: `${cid}:${uid}`, expires: now()+ttlMs }); return id;
     },
     key(id) { prune(); const s = sessions.get(id); if (!s) throw new Error('CLI session expired or unauthorized'); return s.key; },

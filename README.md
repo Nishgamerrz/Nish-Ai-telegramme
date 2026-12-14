@@ -117,7 +117,7 @@ configuration—not an actual cloudflared deployment.
    are preferred. Larger files remain bounded in RAM but API context is truncated.
 5. Authorized tool calls can additionally list/read that same workspace through
    real `run_virtual_cli`, `read_workspace_file`, `inspect_workspace_tree` handoffs.
-   Unauthorized CLI does not prevent the safe file-to-text context path.
+   An optionally restricted/unauthorized CLI does not prevent the safe file-to-text context path.
 
 ### Generated files
 
@@ -140,17 +140,28 @@ application caps are deliberately much smaller. We did not probe live limits.
 
 ## Authenticated internal Virtual CLI API
 
-Disabled by default. Set **both**:
+**Starts automatically with `npm start` inside the existing bot process on Suga.**
+No additional server, Suga terminal, tunnel, install, CLI env variable or manual
+command is required. Without an explicit membership list, all actual Telegram
+users who can chat with the bot can use the restricted CLI **only in their own
+user/chat workspace**. This changes the previous opt-in CLI default; it does not
+expose a public command endpoint or grant host access.
 
-```env
-VIRTUAL_CLI_API_TOKEN=YOUR_INDEPENDENT_SERVER_ONLY_SECRET
-VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS=YOUR_NUMERIC_USER_ID,ANOTHER_AUTHORIZED_USER_ID
-```
+If `VIRTUAL_CLI_API_TOKEN` is unset/blank, startup generates a cryptographically
+random internal capability in RAM. It is never put in prompts, Telegram messages,
+logs or disk; restart rotates it. The backend issues opaque sessions only from the
+authenticated Telegram update identity. Missing/invalid internal credentials still
+fail closed at the session boundary; the application supplies the credential
+itself, not the AI or user.
 
-Use a strong independent token, mark Sensitive; never send it to the model.
-Missing token or empty membership fails closed, while ordinary chat still works.
-The backend opens a random opaque session only from the authenticated Telegram
-update identity. Sessions last at most 120 seconds, are scoped to that user/chat,
+Existing settings remain optional for advanced operators:
+- `VIRTUAL_CLI_API_TOKEN`: use a separately configured Sensitive secret instead of
+  the generated process-local one. Not needed for normal use.
+- `VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS`: a nonempty comma-separated numeric list
+  restricts CLI to those users. Unset/blank means every actual bot user, each
+  isolated to their own workspace. A token by itself is **not** a user allowlist.
+
+Sessions last at most 120 seconds, are scoped to that user/chat,
 and are revoked after the turn and on shutdown. No model-supplied IDs are trusted.
 `execute(session, validatedCall)` is an internal server-to-server-style API, not an
 HTTP endpoint. Files are handed off in RAM; no separate upload API/file IDs needed.
@@ -182,7 +193,9 @@ redacted from output; do not upload additional secrets into a conversation.
 
 ### Restricted curl
 
-Set `VIRTUAL_CLI_CURL_HOSTS` to **exact trusted public DNS hostnames**. Empty disables
+The read-only workspace commands need no new env. Network fetching remains an
+optional, separate capability: set `VIRTUAL_CLI_CURL_HOSTS` to **exact trusted public
+DNS hostnames**. Empty disables
 fetching. HTTP/HTTPS **GET only**, default ports only; no credentials, query strings,
 fragments, IP-literal URLs, custom headers, auth, request bodies or redirects
 (redirect limit **zero**, including redirects back to the same host). Response must
