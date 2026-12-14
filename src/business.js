@@ -1,23 +1,31 @@
+import {redactText} from './logger.js';
+import { createWorkflows } from './businessWorkflows.js';
 import { chmodSync } from 'node:fs';
 import { createBusinessReader } from './businessSources.js';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createBusinessAuth } from './businessAuth.js';
+import { createHash } from 'node:crypto';
+import {isIP} from 'node:net';
 import { isAbsolute } from 'node:path';
 
 const digest=s=>createHash('sha256').update(String(s)).digest();
 const TYPES=new Set('sale followup payment task deadline shift attendance leave stock report'.split(' '));
 // Explicit opt-in durable bot service. Never used by the stateless HTTP API.
-export async function createBusiness({env,telegram,reader,now=Date.now}) {
+export async function createBusiness({env,telegram,reader,providers,media,now=Date.now}) {
+  if(env.BUSINESS_SECONDARY_DB_PATH||env.DATABASE_SECONDARY_URL||(env.BUSINESS_DB_PATH&&Object.entries(env).some(([key,value])=>/^DATABASE_URL(?:_\d+)?$/.test(key)&&value)))throw new Error('Secondary storage routing is unsupported; no failover or data movement performed');
   if(!env.BUSINESS_DB_PATH){if(env.BOT_CHAT_PASSWORD||env.BUSINESS_SOURCE_URLS||env.GOOGLE_DOCS_IDS)throw new Error('Business mode requires a mounted database path');return null;}
   if(!isAbsolute(env.BUSINESS_DB_PATH)||!env.BOT_CHAT_PASSWORD||env.BOT_CHAT_PASSWORD===env.TEMPAICHAT_API_TOKEN||env.BOT_CHAT_PASSWORD===env.TELEGRAM_BOT_TOKEN)throw new Error('Business storage requires an absolute mounted path and independent password');
+  const secretValues=Object.entries(env).filter(([key])=>/(TOKEN|SECRET|API_KEY|DATABASE_URL|PASSWORD)$/.test(key)).map(([,value])=>value);
+  const redact=value=>redactText(value,secretValues);
   const docs=createBusinessReader(env);
   reader ||= docs.read;
   const urls=JSON.parse(env.BUSINESS_SOURCE_URLS || '[]');
   if(!Array.isArray(urls)||urls.length>5)throw new Error('At most five public source URLs');
-  for(const raw of urls){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw new Error('Use public HTTPS source URLs without credentials or query');}
+  for(const raw of urls){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.port||isIP(u.hostname)||!u.hostname.includes('.')||/(?:^|\.)(?:local|localhost|internal)$/.test(u.hostname))throw new Error('Use public HTTPS source URLs without credentials or query');}
   urls.push(...docs.urls);
   if(urls.length>5)throw new Error('At most five total business sources');
   const {DatabaseSync}=await import('node:sqlite');
   const db=new DatabaseSync(env.BUSINESS_DB_PATH);
+  try {
   try{
     chmodSync(env.BUSINESS_DB_PATH,0o600);
     db.exec(`PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; PRAGMA max_page_count=4096;
@@ -27,93 +35,198 @@ export async function createBusiness({env,telegram,reader,now=Date.now}) {
   }catch{db.close();throw new Error('Business storage unavailable');}
   // 16 MiB at SQLite default 4 KiB pages; fail closed before reserving space.
   if(Number(db.prepare('PRAGMA max_page_count').get().max_page_count)!==4096||Number(db.prepare('PRAGMA page_size').get().page_size)!==4096){db.close();throw new Error('Unsupported database page size');}
-  const sessions=new Map();let busy=false,closed=false,timer,controller;
+  const tenant=env.BUSINESS_ID || 'default';
+  const oldTenant=db.prepare("SELECT value FROM meta WHERE key='businessIdentity'").get()?.value;
+  if(oldTenant&&oldTenant!==tenant){db.close();throw new Error('Use a separate database for a different business identity');}
+  db.prepare("INSERT OR IGNORE INTO meta VALUES('businessIdentity',?)").run(tenant);
+  const version=Number(db.prepare('PRAGMA user_version').get().user_version);
+  if(version>2){db.close();throw new Error('Unsupported future database schema');}
+  db.exec(`CREATE TABLE IF NOT EXISTS job_receipts(id TEXT PRIMARY KEY,scope TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS received_updates(id INTEGER PRIMARY KEY,scope TEXT NOT NULL,created INTEGER NOT NULL); PRAGMA user_version=2;`);
+  const auth=createBusinessAuth({db,env,now});let busy=false,closed=false,timer,controller;
   const get=k=>db.prepare('SELECT value FROM meta WHERE key=?').get(k)?.value;
   const set=(k,v)=>db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(k,String(v));
   const pause=()=>{try{set('sleepUntil',now()+7200000);return true;}catch{return false;}};
   const interval=Number(env.BUSINESS_CHECK_MINUTES || 30);
   if(!Number.isInteger(interval)||interval<5||interval>1440){db.close();throw new Error('Business check interval must be 5–1440 minutes');}
-  const password=digest(env.BOT_CHAT_PASSWORD);
+
   function add(scope,kind,body,due=0){
     if(!body.trim()||body.length>1500)throw new Error('Use 1–1500 characters');
     if(db.prepare('SELECT count(*) n FROM records WHERE scope=?').get(scope).n>=100||db.prepare('SELECT count(*) n FROM records').get().n>=2000)throw new Error('Record quota reached; delete completed records');
-    db.prepare('INSERT INTO records(scope,kind,body,due,expires) VALUES(?,?,?,?,?)').run(scope,kind,body,due,now()+90*86400000);
+    const id=Number(db.prepare("SELECT value FROM meta WHERE key='recordSequence'").get()?.value||0)+1;
+    db.prepare("INSERT OR REPLACE INTO meta VALUES('recordSequence',?)").run(String(Math.max(id,Number(db.prepare('SELECT coalesce(max(id),0)+1 n FROM records').get().n))));
+    db.prepare('INSERT INTO records(id,scope,kind,body,due,expires) VALUES(?,?,?,?,?,?)').run(Number(get('recordSequence')),scope,kind,body,due,now()+90*86400000);
+  }
+  for(let i=0;i<5;i++){
+    const identity=urls[i]?digest(urls[i]).toString('hex'):'';
+    if(get(`configuredSource:${i}`)!==identity){
+      for(const name of ['sourceText','source','sourceTime','sourceEventHash'])db.prepare('DELETE FROM meta WHERE key=?').run(`${name}:${i}`);
+      set(`configuredSource:${i}`,identity);
+    }
+  }
+  const workflows=createWorkflows({db,auth,env,now,pause,hasImages:Boolean(media?.generate),queueImage:(scope,body)=>add(scope,'imagejob',body,now()),addReminder:(scope,body,due)=>add(scope,'reminder',body,due)});
+  async function deliver(id,scope,body,signal){
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const previous=db.prepare('SELECT state FROM job_receipts WHERE id=?').get(id);
+      if(previous&&previous.state!=='rejected'){db.exec('COMMIT');return;}
+      if(!previous&&db.prepare('SELECT count(*) n FROM job_receipts').get().n>=5000)throw new Error('Delivery ledger full');
+      db.prepare("INSERT OR REPLACE INTO job_receipts VALUES(?,?,'sending',?)").run(id,scope,now());
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
+    try{
+      await telegram.sendMessage(scope.split(':')[0],body,{}, {signal,maxRetries:0});
+      db.prepare("UPDATE job_receipts SET state='sent' WHERE id=?").run(id);
+    }catch(error){
+      // Only explicit Telegram rejection can safely retry; transport failures are ambiguous.
+      const rejected=[400,401,403,404,429].includes(error?.status);
+      db.prepare('UPDATE job_receipts SET state=? WHERE id=?').run(rejected?'rejected':'uncertain',id);
+    }
+  }
+  let lastStorageAlert=-Infinity,agentBusy=false;
+  async function storageAlert(error){
+    if(!['ERR_SQLITE_ERROR','SQLITE_FULL','SQLITE_IOERR'].includes(error?.code)||now()-lastStorageAlert<3600000)return;
+    lastStorageAlert=now();
+    try{const owner=auth.list().find(m=>m.role==='owner');if(owner)await telegram.sendMessage(owner.scope.split(':')[0],'Business storage is unavailable/full. New writes failed closed; no failover was performed. Check the mounted volume and quotas.',{}, {signal:AbortSignal.timeout(5000),maxRetries:0});}catch{/* Never expose raw storage errors. */}
   }
   async function tick(){
     if(closed||busy)return;busy=true;
-    controller=new AbortController();const deadline=setTimeout(()=>controller.abort(),20000);
+    controller=new AbortController();const deadline=setTimeout(()=>controller.abort(),90000);
     try{
+      auth.cleanup();
+      db.prepare('DELETE FROM received_updates WHERE created<?').run(now()-2*86400000);
+      workflows.cleanup();
+      db.prepare('DELETE FROM job_receipts WHERE created<?').run(now()-90*86400000);
       db.prepare('DELETE FROM records WHERE expires<=?').run(now());
       for(let i=0;i<5;i++)if(Number(get(`sourceTime:${i}`)||0)<now()-86400000)db.prepare('DELETE FROM meta WHERE key=?').run(`sourceText:${i}`);
-      for(const [k,v] of sessions)if(v<=now())sessions.delete(k);
+
       const due=db.prepare("SELECT * FROM records WHERE kind='reminder' AND due<=? ORDER BY due LIMIT 10").all(now());
       for(const r of due){
         if(closed)break;
-        try{await telegram.sendMessage(r.scope.split(':')[0],`Reminder #${r.id}: ${r.body}`,{}, {signal:controller.signal});db.prepare('DELETE FROM records WHERE id=?').run(r.id);}
-        catch{if(r.attempts>=4)db.prepare('DELETE FROM records WHERE id=?').run(r.id);else db.prepare('UPDATE records SET attempts=attempts+1,due=? WHERE id=?').run(now()+300000,r.id);}
+        if(r.body.startsWith('Workflow ')&&!auth.member(r.scope)?.approved){db.prepare('DELETE FROM records WHERE id=?').run(r.id);continue;}
+        await deliver(`reminder:${r.id}`,r.scope,`Reminder #${r.id}: ${r.body}`,controller.signal);
+        const state=db.prepare('SELECT state FROM job_receipts WHERE id=?').get(`reminder:${r.id}`)?.state;
+        if(state==='sent')db.prepare('DELETE FROM records WHERE id=?').run(r.id);
+        else if(state==='uncertain'||state==='sending')db.prepare('UPDATE records SET due=? WHERE id=?').run(now()+90*86400000,r.id);
+        else if(r.attempts>=4){db.prepare('DELETE FROM records WHERE id=?').run(r.id);db.prepare("UPDATE job_receipts SET state='failed' WHERE id=?").run(`reminder:${r.id}`);}
+        else db.prepare('UPDATE records SET due=?,attempts=attempts+1 WHERE id=?').run(now()+300000,r.id);
       }
       if(closed||Number(get('sleepUntil') || 0)>now()||Number(get('nextCheck')||0)>now())return;
       set('nextCheck',now()+interval*60000);
+      const imageJob=db.prepare("SELECT * FROM records WHERE kind='imagejob' ORDER BY id LIMIT 1").get();
+      if(imageJob&&media?.generate){
+        const id=`image:${imageJob.id}`;
+        if(!db.prepare('SELECT 1 FROM job_receipts WHERE id=?').get(id)){
+          if(db.prepare('SELECT count(*) n FROM job_receipts').get().n>=5000)throw new Error('Delivery ledger full');
+          db.prepare("INSERT INTO job_receipts VALUES(?,?,'sending',?)").run(id,imageJob.scope,now());
+          let file;
+          try{
+            if(!auth.owner(imageJob.scope))throw new Error('Owner required');
+            file=await media.generate(JSON.parse(imageJob.body).prompt,{signal:controller.signal});
+            await telegram.sendDocument(imageJob.scope.split(':')[0],file.filename,file.buffer,'Generated image',{mediaType:file.mediaType,signal:controller.signal});
+            db.prepare("UPDATE job_receipts SET state='sent' WHERE id=?").run(id);
+          }catch{db.prepare("UPDATE job_receipts SET state='uncertain' WHERE id=?").run(id);}
+          finally{file?.buffer.fill(0);}
+        }
+        db.prepare('DELETE FROM records WHERE id=?').run(imageJob.id);
+      }
+      const localDay=new Intl.DateTimeFormat('en-CA',{timeZone:workflows.zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now()));
+      for(const schedule of workflows.schedules())await deliver(`report:${localDay}:${schedule.scope}`,schedule.scope,workflows.report(schedule.scope),controller.signal);
       // Watchers opt in from their own authenticated private chat. No IDs in env.
       const watchers=db.prepare("SELECT * FROM records WHERE kind='watch' LIMIT 20").all();
       if(!watchers.length)return;
       for(let i=0;i<urls.length;i++){
         if(controller.signal.aborted||closed)break;
         try{
-          const content=await reader(urls[i],{signal:controller.signal});
+          const content=redact(await reader(urls[i],{signal:controller.signal}));
           set(`sourceText:${i}`,content.slice(0,4000));set(`sourceTime:${i}`,now());
           const hash=digest(content).toString('hex'),old=get(`source:${i}`);
           if(old!==hash){
-            for(const w of watchers)await telegram.sendMessage(w.scope.split(':')[0],`Business source ${i+1} ${old?'changed':'baseline'} (untrusted public text; not a verified sales total):\n${content.slice(0,2500)}`,{}, {signal:controller.signal});
+            if(get(`sourceEventHash:${i}`)!==hash){set(`sourceVersion:${i}`,Number(get(`sourceVersion:${i}`)||0)+1);set(`sourceEventHash:${i}`,hash);}
+            const eventId=get(`sourceVersion:${i}`);
+            for(const w of watchers)if(auth.owner(w.scope))await deliver(`source:${i}:${eventId}:${w.scope}`,w.scope,`Business source ${i+1} ${old?'changed':'baseline'} (untrusted text):\n${content.slice(0,2500)}`,controller.signal);
             set(`source:${i}`,hash);
           }
         }catch{pause();break;}
       }
-    }catch{if(!closed)pause();}finally{clearTimeout(deadline);busy=false;controller=null;}
+    }catch(error){if(!closed){pause();await storageAlert(error);}}finally{clearTimeout(deadline);busy=false;controller=null;}
   }
   return {
     pause,
+    async claimUpdate(id,scope){
+      try{
+        if(!Number.isSafeInteger(id)||id<0)throw new Error('Invalid Telegram update');
+        if(db.prepare('SELECT 1 FROM received_updates WHERE id=?').get(id))return false;
+        if(db.prepare('SELECT count(*) n FROM received_updates').get().n>=10000)throw Object.assign(new Error('Inbound ledger full'),{code:'SQLITE_FULL'});
+        return Boolean(db.prepare('INSERT OR IGNORE INTO received_updates VALUES(?,?,?)').run(id,scope,now()).changes);
+      }catch(error){await storageAlert(error);throw error;}
+    },
     start(){timer=setInterval(tick,15000);timer.unref();},
-    async close(){if(closed)return;closed=true;clearInterval(timer);controller?.abort();while(busy)await new Promise(r=>setTimeout(r,10));sessions.clear();db.close();},
+    async close(){if(closed)return;closed=true;clearInterval(timer);controller?.abort();while(busy)await new Promise(r=>setTimeout(r,10));db.close();},
     tick,
     async handle({message,command,args='',text,send}){
-      if(message.chat.type!=='private'){await send('Business/password mode is private-chat only.');return true;}
+      if(message.chat.type!=='private'){await send('Please use this bot in a private chat.');return true;}
       const scope=`${message.chat.id}:${message.from.id}`;
       if(command==='start'){await send('Hi! How can I help you today!');await send('Unlock with /login your separate bot password.');return true;}
-      if(command==='login'){
+      if(command==='login'||command==='ownerlogin'){
         await telegram.deleteMessage?.(message.chat.id,message.message_id).catch(()=>{});
-        if(timingSafeEqual(password,digest(args))){if(sessions.size>=1000)sessions.clear();sessions.set(scope,now()+12*3600000);await send('Unlocked for 12 hours. /businesshelp lists durable commands.');}
-        else await send('Incorrect password.');return true;
+        try{await send(await auth.login(scope,args,command==='ownerlogin')?'Unlocked for 12 hours. /businesshelp lists durable commands.':'Incorrect password.');}
+        catch(error){await storageAlert(error);await send('Login locked, storage unavailable or owner already bound. Try again later.');}return true;
       }
-      if((sessions.get(scope)||0)<=now()){await send('Please unlock with /login your separate bot password.');return true;}
-      if(command==='logout'){sessions.delete(scope);await send('Locked.');return true;}
+      if(!auth.authenticated(scope)){await send('Please unlock with /login your separate bot password.');return true;}
+      if(command==='logout'){auth.logout(scope);await send('Locked.');return true;}
       try{
-        if(command==='businesshelp'||command==='privacy'||command==='help'||command==='export'){await send('Persistent business mode: records/notes expire in 90 days; up to four conversation snippets persist for 7 days. Configured source snapshots are shared with all password holders and expire after 24 hours. /forgetbusiness deletes your personal saved data, not shared source snapshots or provider/Telegram copies. /remind 2m call customer; /reminders; /remember note; /memory; /record sale details; /records; /done ID; /watch; /unwatch; /sleep; /forgetbusiness; /logout. Record types: sale, followup, payment, task, deadline, shift, attendance, leave, stock, report. Notes expire after 90 days. Completed reminders are deleted. Website changes are notices, not automatic financial reconciliation. /sleep pauses background sources for 2 hours, not reminders/chat.');return true;}
+        if(command==='agent'){
+          if(!media?.plan){await send('Using Nish chat and its available tools. The optional business-action planner is not configured; use /workflow and /confirm for saved business actions.');return false;}
+          if(!auth.owner(scope)&&!auth.member(scope)?.approved)throw new Error('Owner approval required');
+          if(agentBusy)throw new Error('Planner busy');agentBusy=true;
+          try{
+            const sourceContext=auth.owner(scope)?urls.map((u,i)=>`Source ${i+1}, observed ${get(`sourceTime:${i}`)||'unknown'}: ${(get(`sourceText:${i}`)||'').slice(0,1200)}`).join('\n'):'';
+            const context=(auth.owner(scope)?workflows.report(scope)+'\n':'')+workflows.context(scope)+'\n'+sourceContext;
+            const plan=await media.plan(args,context);
+            plan.args=JSON.parse(redact(JSON.stringify(plan.args)));
+            if(plan.action==='report'){await send(workflows.report(scope));return true;}
+            if(plan.action==='list'){await workflows.handle(scope,'workflow','list',send);return true;}
+            await workflows.handle(scope,'workflow',`${plan.action} ${JSON.stringify(plan.args)}`,send);return true;
+          }finally{agentBusy=false;}
+        }
+        if(command==='providers'){await send(JSON.stringify(providers?.list()||[],null,2));return true;}
+        if(command==='deliveries'){await send(db.prepare('SELECT id,state FROM job_receipts WHERE scope=? ORDER BY created DESC LIMIT 20').all(scope).map(r=>`${r.id}: ${r.state}`).join('\n')||'No deliveries.');return true;}
+        if(await workflows.handle(scope,command,args,send))return true;
+        if(['members','approve','revoke'].includes(command)){
+          if(!auth.owner(scope))throw new Error('Owner required');
+          if(command==='members')await send(auth.list().map(x=>`${x.scope.split(':')[1]} ${x.role} ${x.approved?'approved':'pending'}`).join('\n'));
+          else await workflows.handle(scope,'workflow',`${command} ${JSON.stringify({userId:args})}`,send);return true;
+        }
+        if(['watch','sleep'].includes(command)&&!auth.owner(scope))throw new Error('Owner required');
+        if(command==='businesshelp'||command==='privacy'||command==='help'||command==='export'){await send('Persistent business mode: records/notes expire in 90 days; up to four conversation snippets persist for 7 days. Configured source snapshots are owner-only and expire after 24 hours. /forgetbusiness deletes your personal saved data, not shared source snapshots or provider/Telegram copies. /remind 2m call customer; /reminders; /remember note; /memory; /workflow ACTION JSON; /confirm TOKEN; /workflow list; /ownerreport; /reports on|off; /agent request; /members; /approve USER; /revoke USER; /providers; /deliveries; /records; /done ID; /watch; /unwatch; /sleep; /forgetbusiness; /logout. Record types: sale, followup, payment, task, deadline, shift, attendance, leave, stock, report. Notes expire after 90 days. Completed reminders are deleted. Website changes are notices, not automatic financial reconciliation. /sleep pauses background sources for 2 hours, not reminders/chat.');return true;}
         const reminder=(command==='remind'?`/remind ${args}`:text).match(/^(?:remind me in|\/remind)\s+(\d{1,5})\s*(m|mins?|minutes?|h|hours?)\s+(.+)$/i);
         if(reminder){const delay=Number(reminder[1])*(reminder[2].toLowerCase().startsWith('h')?3600000:60000);if(delay<60000||delay>30*86400000)throw new Error('Reminder range: 1 minute–30 days');add(scope,'reminder',reminder[3],now()+delay);await send('Reminder saved. Delivery requires the service to be running; overdue jobs retry after restart.');return true;}
         if(command==='remember'){add(scope,'memory',args);await send('Saved for up to 90 days.');return true;}
-        if(command==='record'){const [kind,...body]=args.split(/\s+/);if(!TYPES.has(kind))throw new Error('Unknown record type; see /businesshelp');add(scope,kind,body.join(' '));await send('Business record saved.');return true;}
+        if(command==='record'){const [kind,...body]=args.split(/\s+/);if(['sale','payment','stock','attendance','leave','shift'].includes(kind))throw new Error('Use confirmation-based /workflow');if(!TYPES.has(kind))throw new Error('Unknown record type; see /businesshelp');add(scope,kind,body.join(' '));await send('Business record saved.');return true;}
         if(['memory','records','reminders'].includes(command)){const rows=command==='records'?db.prepare('SELECT id,kind,body,due FROM records WHERE scope=? ORDER BY id DESC LIMIT 20').all(scope):db.prepare('SELECT id,kind,body,due FROM records WHERE scope=? AND kind=? ORDER BY id DESC LIMIT 20').all(scope,command==='memory'?'memory':'reminder');await send(rows.map(r=>`#${r.id} ${r.kind}: ${r.body.slice(0,140)}${r.due?' — '+new Date(r.due).toISOString():''}`).join('\n')||'No matching records.');return true;}
         if(command==='done'){if(!/^\d+$/.test(args))throw new Error('Use /done ID');const r=db.prepare('DELETE FROM records WHERE scope=? AND id=?').run(scope,Number(args));await send(r.changes?'Deleted.':'Record not found.');return true;}
-        if(command==='forgetbusiness'||command==='forget'){db.prepare('DELETE FROM records WHERE scope=?').run(scope);await send('Your saved notes, records, watches and reminders were deleted. Provider/Telegram records and operator backups are separate.');return true;}
-        if(command==='watch'||command==='unwatch'){db.prepare("DELETE FROM records WHERE scope=? AND kind='watch'").run(scope);if(command==='watch'){if(!urls.length)throw new Error('No BUSINESS_SOURCE_URLS configured');add(scope,'watch','Source change subscription');}await send(command==='watch'?'Subscribed to configured business sources shared with password holders.':'Unsubscribed.');return true;}
-        if((command==='sleep'||/^sleep for (?:2|two) hours[.!]?$/i.test(text.trim()))){if(!pause())throw new Error('Storage unavailable');await send('Background source checks paused for two hours. Reminders and chat remain active.');return true;}
-      }catch{await send('Business request failed: invalid arguments, quota/storage limit or unavailable database. See /businesshelp.');return true;}
+        if(command==='forgetbusiness'||command==='forget'){workflows.forget(scope);db.prepare('DELETE FROM job_receipts WHERE scope=?').run(scope);db.prepare('DELETE FROM records WHERE scope=?').run(scope);await send('Your saved notes, records, watches and reminders were deleted. Provider/Telegram records and operator backups are separate.');return true;}
+        if(command==='watch'&&!urls.length){await send('No business sources configured. Chat, reminders, memory and manual workflows are available; add sources later to enable monitoring.');return true;}
+        if(command==='watch'||command==='unwatch'){db.prepare("DELETE FROM records WHERE scope=? AND kind='watch'").run(scope);if(command==='watch'){if(!urls.length)throw new Error('No BUSINESS_SOURCE_URLS configured');add(scope,'watch','Source change subscription');}await send(command==='watch'?'Subscribed to owner-only configured business sources.':'Unsubscribed.');return true;}
+        if((command==='sleep'||/^sleep for (?:2|two) hours[.!]?$/i.test(text.trim()))){if(!auth.owner(scope))throw new Error('Owner required');if(!pause())throw new Error('Storage unavailable');await send('Background source checks paused for two hours. Reminders and chat remain active.');return true;}
+      }catch(error){await storageAlert(error);await send('Business request failed: invalid arguments, quota/storage limit or unavailable database. See /businesshelp.');return true;}
       return false;
     },
     saveTurn(message,prompt,answer){
       const scope=`${message.chat.id}:${message.from.id}`;
-      if((sessions.get(scope)||0)<=now())return;
+      if(!auth.authenticated(scope))return;
       db.prepare("DELETE FROM records WHERE scope=? AND kind='conversation' AND id NOT IN (SELECT id FROM records WHERE scope=? AND kind='conversation' ORDER BY id DESC LIMIT 3)").run(scope,scope);
       add(scope,'conversation',`User: ${prompt.slice(0,650)}\nAssistant: ${answer.slice(0,800)}`);
       db.prepare("UPDATE records SET expires=? WHERE scope=? AND kind='conversation'").run(now()+7*86400000,scope);
     },
     context(message){
       const scope=`${message.chat.id}:${message.from.id}`;
-      if((sessions.get(scope)||0)<=now())return '';
+      if(!auth.authenticated(scope))return '';
       const notes=db.prepare("SELECT kind,body FROM records WHERE scope=? AND kind!='reminder' AND kind!='watch' AND expires>? ORDER BY id DESC LIMIT 10").all(scope,now()).map(r=>`${r.kind}: ${r.body}`).join('\n').slice(0,2000);
-      const sources=urls.map((u,i)=>Number(get(`sourceTime:${i}`)||0)>=now()-86400000?`Source ${i+1} observed ${get(`sourceTime:${i}`)}: ${get(`sourceText:${i}`)||''}`:'').filter(Boolean).join('\n').slice(0,2000);
-      return `${notes}\n${sources}`.trim();
+      const sources=(auth.owner(scope)?urls:[]).map((u,i)=>Number(get(`sourceTime:${i}`)||0)>=now()-86400000?`Source ${i+1} observed ${get(`sourceTime:${i}`)}: ${get(`sourceText:${i}`)||''}`:'').filter(Boolean).join('\n').slice(0,2000);
+      const structured=workflows.context(scope);return notes||structured||sources?`Business ${workflows.tenant}; timezone ${workflows.zone}.\n${notes}\n${structured}\n${sources}`.trim().slice(0,6500):'';
     },
   };
+  } catch {try{db.close();}catch{/* Already closed. */}throw new Error('Business initialization failed; check storage, credentials and configuration');}
+
 }

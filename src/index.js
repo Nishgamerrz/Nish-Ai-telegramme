@@ -1,3 +1,5 @@
+import {createMediaProviders} from './mediaProviders.js';
+import {createProviderRegistry,observedFetch} from './providers.js';
 import { createBusiness } from './business.js';
 import { createStatelessApi } from "./statelessApi.js";
 import { createWorkspaces, createSessions } from "./workspace.js";
@@ -19,14 +21,19 @@ const BOT_COMMANDS = [
   { command: "privacy", description: "Temporary context and privacy" },
 ];
 
-export async function startApplication(env = process.env, { telegramFactory = createTelegramClient, aiFactory = createNishAiClient, serverFactory = createAppServer } = {}) {
+export async function startApplication(env = process.env, { telegramFactory = createTelegramClient, aiFactory = createNishAiClient, serverFactory = createAppServer, businessFactory = createBusiness } = {}) {
   loadDotEnvFile();
   const config = loadConfig(env);
 
   const logger = createLogger({
     secrets: [
+      ...Object.entries(env).filter(([key])=>/(TOKEN|SECRET|API_KEY|DATABASE_URL|PASSWORD)$/.test(key)).map(([,value])=>value),
       env.GOOGLE_DOCS_ACCESS_TOKEN,
       env.BOT_CHAT_PASSWORD,
+      env.BOT_OWNER_PASSWORD,
+      env.OPENAI_API_KEY,
+      env.GOOGLE_OAUTH_CLIENT_SECRET,
+      env.GOOGLE_OAUTH_REFRESH_TOKEN,
       config.telegramBotToken,
       config.apiToken,
       config.clientApiToken,
@@ -37,7 +44,10 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     ].filter(Boolean),
   });
 
-  const statelessApi = createStatelessApi({ resumeSecret:config.apiResumeSecret, token:config.clientApiToken, apiUrl:config.apiUrl, apiToken:config.apiToken });
+  let business;
+  const providers=createProviderRegistry({env});
+  const providerFetch=observedFetch(fetch,providers,'nish',()=>business?.pause());
+  const statelessApi = createStatelessApi({ providerRegistry:providers,fetchImpl:providerFetch, resumeSecret:config.apiResumeSecret, token:config.clientApiToken, apiUrl:config.apiUrl, apiToken:config.apiToken });
   const workspaces = createWorkspaces({ ttlMs:config.workspaceTtlMs, perFile:config.uploadMaxBytes, perChat:config.workspaceChatBytes, total:config.workspaceTotalBytes });
   const sessions = createSessions({ token:config.virtualCliToken, allowedIds:config.virtualCliIds });
   const virtualCli = createVirtualCli({ sessions, workspaces, hosts:config.curlHosts,
@@ -50,9 +60,14 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     logger,
   });
 
-  const business=await createBusiness({env,telegram});
+  const media=createMediaProviders({env,registry:providers,onCooldown:()=>business?.pause()});
+  business=await businessFactory({env,telegram,providers,media});
+  if(!business)throw new Error("Bot startup requires BUSINESS_DB_PATH, BOT_CHAT_PASSWORD and BOT_OWNER_PASSWORD; API-only mode uses npm run start:api");
 
+  let appServer, poller, botHandler;
+  try {
   const aiClient = aiFactory({
+    fetchImpl:providerFetch,
     apiUrl: config.apiUrl,
     apiToken: config.apiToken,
     firstByteTimeoutMs: config.requestFirstByteTimeoutMs,
@@ -69,10 +84,10 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     maxConcurrent: config.maxConcurrentChats,
   });
 
-  const botHandler = createBotHandler({
+  botHandler = createBotHandler({
     config,
-    workspaces, sessions, virtualCli, business,
-    secrets:[env.GOOGLE_DOCS_ACCESS_TOKEN, env.BOT_CHAT_PASSWORD, config.telegramBotToken, config.apiToken, config.virtualCliToken, env.CLOUDFLARE_TUNNEL_TOKEN].filter(Boolean),
+    workspaces, sessions, virtualCli, business, media,
+    secrets:[...Object.entries(env).filter(([key])=>/(TOKEN|SECRET|API_KEY|DATABASE_URL|PASSWORD)$/.test(key)).map(([,value])=>value), env.GOOGLE_DOCS_ACCESS_TOKEN, env.BOT_CHAT_PASSWORD, env.BOT_OWNER_PASSWORD, env.OPENAI_API_KEY, env.GOOGLE_OAUTH_CLIENT_SECRET, env.GOOGLE_OAUTH_REFRESH_TOKEN, config.telegramBotToken, config.apiToken, config.virtualCliToken, env.CLOUDFLARE_TUNNEL_TOKEN].filter(Boolean),
     aiClient,
     telegram,
     rateLimiter,
@@ -80,8 +95,6 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     logger,
   });
 
-  let appServer, poller;
-  try {
     const me = await telegram.getMe();
     botHandler.setBotInfo({ id: me?.id, username: me?.username || "" });
     logger.info("Authenticated with Telegram Bot API", {
@@ -159,7 +172,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
       shutdown,
     };
   } catch {
-    botHandler.close();
+    botHandler?.close();
     statelessApi.close();
     await business?.close();
     await appServer?.close().catch(() => {});

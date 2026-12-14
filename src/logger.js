@@ -7,7 +7,7 @@ const SECRET_KEY_PATTERN = /(token|secret|password|authorization|connection_key|
 export function redactText(input, extraSecrets = []) {
   let text = String(input ?? "");
   for (const secret of extraSecrets) {
-    if (typeof secret === "string" && secret.trim().length >= 4) {
+    if (typeof secret === "string" && secret.trim().length >= 1) {
       text = text.split(secret.trim()).join("[REDACTED]");
     }
   }
