@@ -109,6 +109,8 @@ export function loadConfig(env = process.env) {
     workspaceTotalBytes: parseBoundedInt(env.WORKSPACE_TOTAL_BYTES, 8388608, 524288, 8388608, "WORKSPACE_TOTAL_BYTES"),
     globalRateLimit: parseBoundedInt(env.GLOBAL_RATE_LIMIT_PER_MINUTE, 30, 1, 60, "GLOBAL_RATE_LIMIT_PER_MINUTE"),
     // Internal capability only: generated afresh for each application startup if unset.
+    apiResumeSecret: String(env.NISH_API_RESUME_SECRET || "").trim() || undefined,
+    clientApiToken: String(env.NISH_CLIENT_API_TOKEN || "").trim(),
     virtualCliToken: String(env.VIRTUAL_CLI_API_TOKEN || "").trim() || randomBytes(32).toString("hex"),
     // No extra env is required. An optional nonempty list restricts access further.
     virtualCliIds: String(env.VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS || "").trim()

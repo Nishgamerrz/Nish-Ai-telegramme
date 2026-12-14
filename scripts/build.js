@@ -36,6 +36,9 @@ await import("../src/rateLimiter.js");
 await import("../src/fileTools.js");
 await import("../src/bot.js");
 await import("../src/server.js");
+await import("../src/statelessApi.js");
+await import("../src/publicReader.js");
+await import("../src/apiIndex.js");
 await import("../src/poller.js");
 
 console.log("Build check passed: all ESM modules and RAM workspace and internal CLI verified (no compile step required).");

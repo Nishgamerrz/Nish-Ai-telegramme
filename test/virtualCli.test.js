@@ -69,12 +69,12 @@ it('blocks SSRF ranges/protocols/credentials/query/ports and mixed/private DNS r
   await assert.rejects(() => restrictedGet('https://example.test',{hosts,resolve:async()=>[{address:'8.8.8.8'},{address:'10.0.0.1'}]}));
   await assert.rejects(() => restrictedGet('https://example.test',{hosts,resolve:()=>new Promise(()=>{}),timeoutMs:10}));
 });
-function mockTransport({status=200, data='ok', type='text/plain', capture, hang=false}={}) {
+function mockTransport({status=200, data='ok', type='text/plain', capture, hang=false, headers={}}={}) {
   return (url,options,callback) => {
     capture?.(options);
     const req=new EventEmitter(); req.end=()=> {
       if(hang) return;
-      const res=new EventEmitter(); res.statusCode=status;res.headers={'content-type':type,location:'http://169.254.169.254'};res.destroy=()=>{};
+      const res=new EventEmitter(); res.statusCode=status;res.headers={'content-type':type,location:'http://169.254.169.254',...headers};res.destroy=()=>{};
       callback(res); queueMicrotask(()=>{res.emit('data',Buffer.from(data));res.emit('end');});
     };
     options.signal.addEventListener('abort',()=>req.emit('error',new Error('aborted')),{once:true});
@@ -119,4 +119,8 @@ it('optional membership restrictions still apply with a generated startup creden
   assert.throws(()=>sessions.open(config.virtualCliToken,'1:2','10'));
   const id=sessions.open(config.virtualCliToken,'1','10');assert.equal(sessions.key(id),'10:1');
   sessions.clear();assert.throws(()=>sessions.key(id));
+});
+
+it('public page policy rejects attachment downloads even with text content type',async()=>{
+  await assert.rejects(()=>restrictedGet('https://example.test',{hosts:new Set(['example.test']),resolve:async()=>[{address:'8.8.8.8'}],rejectDownloads:true,transport:mockTransport({headers:{'content-disposition':'attachment; filename=payload.txt'}})}));
 });

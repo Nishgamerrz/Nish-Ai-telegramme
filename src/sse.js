@@ -30,13 +30,15 @@ export function createSseParser(onEvent) {
       return;
     }
 
+    let parsed;
     try {
-      const parsed = JSON.parse(data);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        onEvent(parsed);
-      }
+      parsed = JSON.parse(data);
     } catch {
-      // Ignore malformed non-JSON SSE blocks without exposing upstream bodies
+      // Ignore malformed JSON only; consumer safety-limit errors must propagate.
+      return;
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      onEvent(parsed);
     }
   };
 
@@ -114,6 +116,7 @@ export async function consumeSseStream(readableStream, onEvent, { onActivity, on
       }
     }
   } finally {
+    await reader.cancel().catch(() => {});
     signal?.removeEventListener("abort", onAbort);
     try {
       reader.releaseLock();
