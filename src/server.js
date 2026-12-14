@@ -59,6 +59,8 @@ export function createAppServer({
       return;
     }
 
+    if(method==="GET"&&pathname==="/v1/providers"&&statelessApi){statelessApi.status(req,res);return;}
+
     if (method === "POST" && pathname === "/v1/chat" && statelessApi) {
       await statelessApi.handle(req,res); return;
     }

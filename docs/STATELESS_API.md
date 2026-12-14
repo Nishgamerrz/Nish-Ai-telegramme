@@ -203,5 +203,66 @@ API feature. Website chat and existing bot CLI behavior are unchanged.
 Tests are local/mocked: authentication, attachments/context, exact/tampered/expired
 resume, client-key forgery rejection, encrypted hidden continuation, artifacts,
 reader restrictions, SSRF/DNS pinning, safe failures, startup/timeout/shutdown.
-No production credentials, real public navigation, browser subprocesses or user-data
-disk writes were used. Run `npm ci && npm run lint && npm run build && npm test`.
+No production credentials, real public navigation, browser subprocesses or production user-data
+disk writes were used; separate bot tests use and remove temporary SQLite fixtures. Run `npm ci && npm run lint && npm run build && npm test`.
+
+## Authenticated provider status and copyable examples
+
+Bot startup now requires durable password configuration; API-only startup does not.
+The bot's passwords, business DB, workflow confirmations and media processing are
+**not** used by `/v1/chat`. See ../README.md for bot deployment and optional providers.
+Existing API route limits, stateless context and client-owned CLI contract above
+remain in force. Optional OpenAI media/planner capabilities belong to the bot, not
+to this generic direct-chat endpoint. Website chat was not modified.
+
+Set `BASE_URL` to your deployed HTTPS service URL in your own terminal; credentials
+come from your local environment, never from source code or example literal secrets:
+
+```sh
+BASE_URL=https://YOUR_SERVICE_HOST
+curl --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer $NISH_CLIENT_API_TOKEN" \
+  "$BASE_URL/v1/providers"
+```
+
+Representative response before a configured Nish request has been observed:
+
+```json
+{"providers":[{"id":"nish","model":"upstream-managed","observedAt":null,"httpStatus":null,"quota":"unknown","billingCredits":"unknown","retryAt":null,"remainingRequests":null,"remainingTokens":null}],"billingCredits":"unknown"}
+```
+
+Only configured services appear. HTTP status and Retry-After are observed response
+data; documented OpenAI remaining-request/token headers are shown only for those
+actual integrations. Nish is an opaque proxy: its request headers or model names
+do not establish upstream balances or remaining provider count. Missing fields stay
+unknown/null; this is not a billing or provider-credit endpoint. Status is process
+telemetry, not durable history; restart clears the observations.
+
+```sh
+curl --no-buffer --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer $NISH_CLIENT_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  --data '{"messages":[{"role":"user","content":"Explain how reminders work."}],"workspaceFiles":[],"attachments":[]}' \
+  "$BASE_URL/v1/chat"
+```
+
+Representative completed SSE (actual deltas and tool usage depend on upstream):
+
+```text
+data: {"type":"content","delta":"The Telegram bot can save durable reminders."}
+
+data: {"type":"content","delta":"\n\nTools used: none."}
+
+data: {"type":"done"}
+
+```
+
+A real client must buffer across network chunks until blank-line SSE event boundaries,
+parse each `data:` JSON block, render tool traces separately, roll back text on resets,
+and handle `artifact`, `artifact_rejected`, `handoff`, `error` and `done`. One HTTP
+chunk is not one event. A CLI handoff is **not** `done`: apply your client sandbox/
+authorization rules, then resume with the original context, opaque continuation,
+resume token and every exact matching bounded result as specified above. Do not
+execute a tool merely because a `tool` status event says it is running. Generated
+artifacts require validated content/type handling, not host path interpretation.

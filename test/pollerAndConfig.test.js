@@ -26,8 +26,8 @@ describe("Configuration Validation & Long-Polling Runner", () => {
       OWNER_TELEGRAM_IDS: "111, 222",
     });
     assert.equal(cfg.apiToken, "short_token_ok");
-    assert.ok(cfg.ownerTelegramIds.has("111"));
-    assert.ok(cfg.ownerTelegramIds.has("222"));
+    assert.equal(cfg.ownerTelegramIds.size,0);
+    assert.equal(cfg.virtualCliIds,null);
     assert.equal(cfg.telegramMode, "polling");
   });
 

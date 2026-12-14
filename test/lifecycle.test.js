@@ -5,6 +5,7 @@ import { createNishAiClient } from '../src/nishAiClient.js';
 import { createLogger } from '../src/logger.js';
 import { loadConfig } from '../src/config.js';
 
+const businessFactory=async()=>({handle:async()=>false,context:()=>'',saveTurn(){},pause(){},start(){},close:async()=>{}});
 const env = { TELEGRAM_BOT_TOKEN:'fake-bot', TEMPAICHAT_API_TOKEN:'short_ok', VIRTUAL_CLI_API_TOKEN:'fake-cli', CLOUDFLARE_TUNNEL_TOKEN:'fake-tunnel', TELEGRAM_MODE:'webhook', TELEGRAM_WEBHOOK_URL:'https://example.test/telegram/webhook', TELEGRAM_WEBHOOK_SECRET:'fake_webhook' };
 it('requires authenticated webhooks, ignores old storage settings and accepts actual short API tokens',()=>{
   assert.throws(()=>loadConfig({...env, TELEGRAM_WEBHOOK_SECRET:''}));
@@ -13,7 +14,7 @@ it('requires authenticated webhooks, ignores old storage settings and accepts ac
 });
 it('normal startup starts internal services, ignores tunnel config and shutdown clears RAM',async()=>{
   let serverClosed=false, handler;
-  const app=await startApplication(env,{
+  const app=await startApplication(env,{businessFactory,
     telegramFactory:()=>({getMe:async()=>({id:42,username:'testbot'}),setMyCommands:async()=>{},setWebhook:async()=>{}}),
     aiFactory:()=>({}),
     serverFactory:({botHandler})=>{handler=botHandler;return { listen:async()=>{},close:async()=>{serverClosed=true;} };},
@@ -23,7 +24,7 @@ it('normal startup starts internal services, ignores tunnel config and shutdown 
 });
 it('startup failures close created services without logging provider secrets',async()=>{
   let closed=false;
-  await assert.rejects(()=>startApplication(env,{
+  await assert.rejects(()=>startApplication(env,{businessFactory,
     telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{throw new Error('fake-tunnel private URL');}}),
     aiFactory:()=>({}),serverFactory:()=>({listen:async()=>{},close:async()=>{closed=true;}}),
   }),e=>!e.message.includes('fake-tunnel'));
@@ -100,9 +101,9 @@ it('automatically enables the internal CLI without extra env while preserving us
   assert.equal(first.virtualCliIds,null);
   assert.match(first.virtualCliToken,/^[a-f0-9]{64}$/);
   assert.notEqual(first.virtualCliToken,second.virtualCliToken);
-  assert.equal(loadConfig({...minimal,VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS:'1'}).virtualCliIds.has('1'),true);
+  assert.equal(loadConfig({...minimal,VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS:'1'}).virtualCliIds,null);
   const results=[];let handler;
-  const app=await startApplication(minimal,{
+  const app=await startApplication(minimal,{businessFactory,
     telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},
       downloadFile:async()=>Buffer.from('private file'),sendMessage:async()=>({message_id:1}),editMessageText:async()=>{}}),
     serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
@@ -118,4 +119,7 @@ it('automatically enables the internal CLI without extra env while preserving us
     assert.equal(results[0].pwd.content,'/workspace');assert.equal(results[1].pwd.content,'/workspace');
     assert.equal(results[0].read.content,'private file');assert.equal(results[1].read.ok,false);
   } finally {await app.shutdown();}
+});
+it('production bot startup fails closed without durable password configuration',async()=>{
+ await assert.rejects(()=>startApplication({TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider'},{telegramFactory:()=>({}),aiFactory:()=>({})}),/BUSINESS_DB_PATH/);
 });

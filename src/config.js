@@ -38,20 +38,6 @@ function parseBoundedInt(raw, fallback, min, max, name) {
   return parsed;
 }
 
-function parseOwnerIds(raw) {
-  if (!raw || !String(raw).trim()) return new Set();
-  const ids = new Set();
-  for (const part of String(raw).split(",")) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    if (!/^-?\d{1,20}$/.test(trimmed)) {
-      throw new Error("OWNER_TELEGRAM_IDS must be a comma-separated list of numeric Telegram user IDs.");
-    }
-    ids.add(trimmed);
-  }
-  return ids;
-}
-
 export function loadConfig(env = process.env) {
   const telegramBotToken = String(env.TELEGRAM_BOT_TOKEN || "").trim();
   if (!telegramBotToken || /\s/.test(telegramBotToken)) {
@@ -112,9 +98,8 @@ export function loadConfig(env = process.env) {
     apiResumeSecret: String(env.NISH_API_RESUME_SECRET || "").trim() || undefined,
     clientApiToken: String(env.NISH_CLIENT_API_TOKEN || "").trim(),
     virtualCliToken: String(env.VIRTUAL_CLI_API_TOKEN || "").trim() || randomBytes(32).toString("hex"),
-    // No extra env is required. An optional nonempty list restricts access further.
-    virtualCliIds: String(env.VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS || "").trim()
-      ? parseOwnerIds(env.VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS) : null,
+    // Legacy env ID allowlists are ignored; private-chat membership is runtime-managed.
+    virtualCliIds: null, // Authorization comes from runtime password/member checks, never env IDs.
     curlHosts: new Set(String(env.VIRTUAL_CLI_CURL_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(s => /^[a-z0-9.-]+$/.test(s))),
     tunnelConfigured: Boolean(env.CLOUDFLARE_TUNNEL_TOKEN),
     telegramBotToken,
@@ -124,7 +109,7 @@ export function loadConfig(env = process.env) {
     telegramWebhookSecret: webhookSecret,
     apiUrl: parsedApiUrl.toString(),
     apiToken,
-    ownerTelegramIds: parseOwnerIds(env.OWNER_TELEGRAM_IDS),
+    ownerTelegramIds: new Set(),
     host: String(env.HOST || "0.0.0.0").trim() || "0.0.0.0",
     port: parseBoundedInt(env.PORT, 3000, 0, 65535, "PORT"),
     maxConcurrentChats: parseBoundedInt(env.MAX_CONCURRENT_CHATS, 1, 1, 2, "MAX_CONCURRENT_CHATS"),

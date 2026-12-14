@@ -107,3 +107,11 @@ it('propagates consumer safety limits rather than ignoring them as malformed SSE
   const h=await setup({fetchImpl:async()=>response([{type:'content',delta:'x'.repeat(64001)},{type:'done'}])});
   try{const r=await h.post(input);assert.ok(r.events.some(e=>e.type==='error'));assert.equal(r.events.some(e=>e.type==='done'),false);}finally{await h.close();}
 });
+it('provider status is authenticated and contains configured metadata, not credentials',async()=>{
+ const api=createStatelessApi({token:'fake-client',apiToken:'fake-upstream',providerRegistry:{list:()=>[{id:'nish',billingCredits:'unknown',httpStatus:null}]}});
+ const server=createAppServer({config:{host:'127.0.0.1',port:0,telegramMode:'api'},statelessApi:api});const address=await server.listen();
+ try{
+ const url=`http://127.0.0.1:${address.port}/v1/providers`;assert.equal((await fetch(url)).status,401);
+ const result=await fetch(url,{headers:{Authorization:'Bearer fake-client'}});assert.equal(result.status,200);const raw=await result.text();assert.match(raw,/unknown/);assert.doesNotMatch(raw,/fake-client|fake-upstream/);
+ }finally{api.close();await server.close();}
+});

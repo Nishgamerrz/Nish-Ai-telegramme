@@ -29,6 +29,10 @@ for (const relPath of requiredFiles) {
 // Verify all primary ESM modules import cleanly without side effects
 await import("../src/config.js");
 await import("../src/business.js");
+await import("../src/businessAuth.js");
+await import("../src/businessWorkflows.js");
+await import("../src/providers.js");
+await import("../src/mediaProviders.js");
 await import("../src/businessSources.js");
 await import("../src/richFiles.js");
 await import("../src/logger.js");
@@ -44,4 +48,4 @@ await import("../src/publicReader.js");
 await import("../src/apiIndex.js");
 await import("../src/poller.js");
 
-console.log("Build check passed: all ESM modules and RAM workspace and internal CLI verified (no compile step required).");
+console.log("Build check passed: ESM modules, durable business workflows, providers and stateless API verified (no compile step required).");

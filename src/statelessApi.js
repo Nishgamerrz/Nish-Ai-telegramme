@@ -71,7 +71,7 @@ function resultsFor(value,calls) {
 
 // No CLI import or execution capability in this API: only validated client handoffs.
 export function createStatelessApi({ token='', apiUrl, apiToken, fetchImpl=fetch, reader=readPublicPage, now=Date.now,
-  totalMs=90000, idleMs=30000, resumeSecret }={}) {
+  totalMs=90000, idleMs=30000, resumeSecret, providerRegistry }={}) {
   if(token && (token===apiToken || token===resumeSecret))throw new Error("Client, upstream and resume credentials must be separate");
   const signingKey=resumeSecret || randomBytes(32);
   const audience=hash(token);
@@ -100,6 +100,11 @@ export function createStatelessApi({ token='', apiUrl, apiToken, fetchImpl=fetch
     const p=JSON.parse(Buffer.from(data,'base64url').toString());if(p.audience!==audience||p.expires<=now()||p.expires>now()+300000)fail();return p;
   };
   return {
+    status(req,res){
+      if(!token||closed){res.writeHead(503);res.end();return;}
+      if(!equal(req.headers.authorization,`Bearer ${token}`)){res.writeHead(401);res.end();return;}
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({providers:providerRegistry?.list()||[],billingCredits:'unknown'}));
+    },
     get enabled(){return Boolean(token);},
     close(){closed=true;for(const c of controllers)c.abort();controllers.clear();rate.clear();},
     async handle(req,res) {

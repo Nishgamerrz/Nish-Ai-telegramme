@@ -1,159 +1,268 @@
-# Optional durable business bot mode
+# Durable business bot: setup, safety and workflow reference
 
-This is an **opt-in bot mode**, separate from the stateless `/v1/chat` API. Existing
-bot mode remains temporary if these variables are absent. The HTTP API still has
-no durable history or CLI executor. No website repository or workflow changed.
+## Deployment and environment
 
-## Environment and Suga setup
+Use `npm start` on one Node 22.13+ long-running Suga container with a persistent
+writable volume. `/data/nish-business.sqlite` is a **configured local SQLite file**;
+the application creates/migrates its tables there, not an external managed database.
+Setting an env path does not provision/mount a volume. An unwritable/missing parent
+fails startup. A path on ephemeral container storage is not durable across replacement.
+Use encrypted/restricted storage and operator-managed backups where required.
 
-Use a single long-running `npm start` container/replica on Node 22.13+ (latest patch
-recommended). Mount a **persistent volume** at `/data`, owned and writable only by
-the bot service. Merely setting a path does not provision durable storage. If your
-Suga plan has no persistent volumes, this mode is not restart-safe across container
-replacement; do not enable it expecting durability. It fails startup on missing or
-unwritable parent directory rather than silently falling back to ephemeral RAM.
+Required bot secrets and sources are explained in [README](../README.md). All env
+variables supported for deployment are listed below. Defaults are not performance
+promises. `.env.example` contains placeholders only. In Suga, set values in service
+settings; `npm start` also reads a local gitignored `.env`. API-only mode uses process
+environment (locally, use `node --env-file=.env src/apiIndex.js`).
 
-```env
-# Existing bot/provider settings, Sensitive tokens:
-TELEGRAM_BOT_TOKEN=YOUR_BOT_TOKEN
-TEMPAICHAT_API_URL=https://nishproductions.pages.dev/nishaichat/api/
-TEMPAICHAT_API_TOKEN=YOUR_EXISTING_PROVIDER_TOKEN
-# New independent Sensitive password; NOT either token above:
-BOT_CHAT_PASSWORD=YOUR_STRONG_SEPARATE_BOT_PASSWORD
-# Absolute path on your actual mounted persistent volume:
-BUSINESS_DB_PATH=/data/nish-business.sqlite
-# Public HTTPS sources, JSON array, <=5 total including Google Docs below:
-BUSINESS_SOURCE_URLS=["https://your-business.example/public-sales-summary"]
-BUSINESS_CHECK_MINUTES=30
-# Optional private Google Docs; document IDs, not edit links:
-GOOGLE_DOCS_IDS=[]
-# Sensitive read-only OAuth access token authorized for those documents:
-GOOGLE_DOCS_ACCESS_TOKEN=
+| Variable(s) | Required/default and purpose | Origin; secret? |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | Required for bot | BotFather; **secret** |
+| `TEMPAICHAT_API_URL` | Default Nish endpoint in example | Your upstream deployment URL; public setting |
+| `TEMPAICHAT_API_TOKEN` | Required, exact nonempty <=4096 non-whitespace Pages token; no invented minimum32 | Your Pages/Nish configuration; **secret** |
+| `BOT_CHAT_PASSWORD` | Required for bot, not reused as any other credential | Operator chosen; **secret** |
+| `BOT_OWNER_PASSWORD` | Required distinct owner bootstrap password | Operator chosen; **secret** |
+| `BUSINESS_DB_PATH` | Required absolute path on mounted volume | Operator; path not secret |
+| `BUSINESS_ID` | Stable identity, `default`; one business per DB | Operator; not secret |
+| `BUSINESS_TIMEZONE` | IANA timezone, UTC default | Operator; not secret |
+| `BUSINESS_SOURCE_URLS` | Optional JSON array, `[]` | Owner-approved public HTTPS URLs; not credentials |
+| `BUSINESS_CHECK_MINUTES` | 30 default, 5–1440 | Operator scheduling budget; not secret |
+| `GOOGLE_DOCS_IDS` | Optional JSON IDs, `[]`; <=5 sources combined | Docs document IDs shared with OAuth account; configuration, treat as private metadata |
+| `GOOGLE_DOCS_ACCESS_TOKEN` | Optional short-lived Docs access credential | Google OAuth; **secret** |
+| `GOOGLE_OAUTH_CLIENT_ID` | Complete refresh tuple, optional | Your Google OAuth app; client identifier, not a password |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Required with refresh tuple | Google OAuth app; **secret** |
+| `GOOGLE_OAUTH_REFRESH_TOKEN` | Required with refresh tuple; preferred over static access token | Offline OAuth consent; **secret** |
+| `OPENAI_API_KEY` | Optional; required with media/planner models | Your authorized OpenAI project; **secret** |
+| `AGENT_MODEL` | Optional action planner; gpt-4o-mini, gpt-4o, gpt-4.1-mini or gpt-4.1 | Available model in your account; not secret |
+| `VISION_MODEL` | Optional image-to-text, same model allowlist | Available vision-capable model; not secret |
+| `IMAGE_MODEL` | Optional generation; gpt-image-1 | Available generation model; not secret |
+| `TELEGRAM_MODE` | polling default; webhook alternative | Operator; not secret |
+| `HOST`, `PORT` | 0.0.0.0 and 3000 / platform supplied port | Suga service; not secret |
+| `TELEGRAM_WEBHOOK_URL` | Required for webhook, HTTPS | Your public bot service URL; not secret |
+| `TELEGRAM_WEBHOOK_SECRET` | Required for webhook, 1–256 A-Z/a-z/0-9/_/- | Operator; **secret** |
+| `NISH_CLIENT_API_TOKEN` | Optional bot-route API; required for API-only entrypoint | Independent trusted-backend credential; **secret** |
+| `NISH_API_RESUME_SECRET` | Optional stable cross-restart resume key; otherwise process random | Independent server-only signing/encryption secret; **secret** |
+| `VIRTUAL_CLI_API_TOKEN` | Optional internal capability override; otherwise random | Operator; **secret**, no public CLI route |
+| `VIRTUAL_CLI_CURL_HOSTS` | Optional approved public DNS names, comma-separated | Owner; not credentials; blank disables CLI fetch |
+| `MAX_CONCURRENT_CHATS` | 1, range 1–2 | Operator; not secret |
+| `USER_RATE_LIMIT_PER_MINUTE` | 10, range 1–120 | Operator; not secret |
+| `GLOBAL_RATE_LIMIT_PER_MINUTE` | 30, range 1–60 | Operator; not secret |
+| `STREAM_EDIT_INTERVAL_MS` | 1200 code default; example1500, range400–10000 | Operator; not secret |
+| `AI_FIRST_BYTE_TIMEOUT_MS` | 30000, range2000–120000 | Operator; not secret |
+| `AI_IDLE_TIMEOUT_MS` | 45000, range2000–180000 | Operator; not secret |
+| `AI_TOTAL_TIMEOUT_MS` | Code default180000; example90000, range5000–300000 | Operator; keep within ingress budget; not secret |
+| `UPLOAD_MAX_BYTES` | 262144, range1024–262144 | Operator; not secret |
+| `WORKSPACE_CHAT_BYTES` | 524288, range262144–524288 | RAM workspace budget; not secret |
+| `WORKSPACE_TOTAL_BYTES` | 8388608, range524288–8388608 | RAM workspace budget; not secret |
+| `WORKSPACE_TTL_SECONDS` | 900, range60–900 | RAM file-context expiry; not secret |
+| `TELEGRAM_API_BASE` | Advanced test/proxy override, default official HTTPS API | Trusted operator only: bot credentials go here; never model-controlled |
+| `RECENT_MESSAGE_WINDOW` | Legacy parsed setting16 (4–60); effective history remains hard-bounded to8 turns/16k chars | Compatibility only; not secret |
+| `OWNER_TELEGRAM_IDS`, `VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS` | Deprecated, ignored; **do not set IDs in env** | Runtime membership replaces these |
+| `CLOUDFLARE_TUNNEL_TOKEN` | Ignored legacy setting, no tunnel launched | Remove it; if left configured it is **secret** |
+| `BUSINESS_SECONDARY_DB_PATH`, `DATABASE_SECONDARY_URL`, `DATABASE_URL`, numbered `DATABASE_URL_N` | Unsupported in business mode; fail startup rather than imply failover | Do not set; DB URLs would be **secrets** |
+
+No URLs/Docs/OpenAI settings are needed for normal chat, reminders or manual business
+workflows. `/watch` without sources explains that monitoring is not configured;
+`/agent` without a planner falls back to ordinary Nish chat/tools; manual workflows remain available.
+
+### Google access
+
+Obtain OAuth consent for `https://www.googleapis.com/auth/documents.readonly`, with
+offline access if using refresh tokens. Share every configured document with that
+Google account. Credentials from Arena's connected app are **not deployed to Suga**.
+Configure the refresh tuple in Sensitive service settings. The bot refreshes against
+the fixed `https://oauth2.googleapis.com/token` endpoint, caches access tokens until
+one minute before expiry, and refreshes again after restart/expiry. Revoked consent,
+invalid refresh tokens, app verification requirements and inaccessible documents
+fail closed; the bot cannot bypass Google's permissions or signup process.
+
+Static access tokens remain supported, but expire and need manual rotation. There is
+no service-account/JWT flow. Google Docs is fetched only from the fixed Docs API using
+configured IDs; OAuth credentials never go to arbitrary source hosts, Nish or OpenAI.
+
+## Authentication and ownership
+
+Only private chat can unlock the bot. `/start` preserves `Hi! How can I help you today!`
+then explains login. Operator: `/ownerlogin YOUR_OWNER_PASSWORD`, never in a group.
+The first valid owner login binds the single owner to that real sender; another
+sender cannot take ownership even with the owner password. Owner recovery requires
+an operator-controlled stopped-DB recovery; there is no in-chat ownership takeover.
+Employee: `/login YOUR_CHAT_PASSWORD`. A matching password grants private chat and
+personal notes/reminders; approval is required for structured business workflows.
+
+Owner `/members` lists runtime IDs; `/approve ID` and `/revoke ID` propose changes
+requiring the owner's `/confirm TOKEN`. This is not an env ID allowlist. Employees
+cannot approve themselves, change payments/inventory, view owner reports/sources or
+assign tasks to others. Confirmation revalidates current permission and scope.
+Sessions and failed-attempt counters persist. Sessions last12h; five failed attempts
+lock a sender for15min. Password rotation invalidates prior sessions on next check.
+Owner membership persists; `/logout` invalidates the session durably. Use strong,
+independent passwords without leading/trailing whitespace. Password messages are
+best-effort deleted even on throttled attempts; Telegram can retain messages/copies.
+
+## Workflow examples
+
+Every mutation below returns a ten-minute `/confirm TOKEN`; only the same actual
+sender can confirm it. Tokens are consumed in the same transaction as the record
+change. Replays cannot repeat writes. A duplicate `(business,kind,ref)` rejects a
+second create. Use a new unique `ref` for genuinely new events, not for retries.
+JSON dates are explicit; timestamp fields require `Z` or an offset. Monetary values
+are **integer minor units**, and currency must be a three-letter uppercase code.
+Retained sales totals never mix currencies or claim bank/payment-provider verification.
+
+```text
+/workflow sale {"ref":"invoice-001","amountMinor":250000,"currency":"INR","date":"2026-12-14"}
+/workflow followup {"ref":"customer-001-followup","title":"Review customer request","due":"2026-12-15T10:00:00+05:30"}
+/workflow payment {"ref":"invoice-001-due","title":"Invoice 001","amountMinor":250000,"currency":"INR","due":"2026-12-16T10:00:00+05:30"}
+/workflow payment_mark {"id":"ID_FROM_LIST","status":"paid"}
+/workflow task {"ref":"task-001","title":"Prepare quote","due":"2026-12-15T12:00:00+05:30"}
+/workflow deadline {"ref":"filing-001","title":"Submit filing","due":"2026-12-16T12:00:00+05:30"}
+/workflow shift {"ref":"shift-001","title":"Morning desk","due":"2026-12-15T09:00:00+05:30","end":"2026-12-15T17:00:00+05:30"}
+/workflow attendance {"ref":"employee-runtime-id-2026-12-14-in","date":"2026-12-14","status":"in"}
+/workflow leave {"ref":"leave-001","from":"2026-12-20","to":"2026-12-21","reason":"Personal"}
+/workflow leave_decide {"id":"ID_FROM_LIST","status":"approved"}
+/workflow stock {"ref":"SKU-PEN","title":"Blue pens","quantity":2,"threshold":5}
+/workflow stock_set {"id":"ID_FROM_LIST","quantity":20}
+/workflow complete {"id":"ID_FROM_LIST"}
 ```
 
-Never put passwords, auth tokens or private customer data in source URLs. Public
-source URLs cannot contain queries, credentials or fragments. Only public IPv4,
-DNS-pinned HTTPS, no redirects, no downloads or JS execution; existing 4s/32KiB
-reader caps apply. Arbitrary authenticated websites, Shopify/WooCommerce APIs and
-sales-schema adapters are **not** implemented. A webpage change is not necessarily
-a new sale; totals are not automatically reconciled. All text remains untrusted.
+Replace example dates with current dates: due dates must be between yesterday and
+90 days ahead. Owner may include `"assignee":"RUNTIME_APPROVED_USER_ID"` for task,
+followup, deadline or shift. IDs come from real runtime membership, not a model's
+claimed identity. Employees see their own assigned/scoped items; owner sees business
+items. Completion/payment closes corresponding due reminders. No customer-messaging
+connector or financial transfer is implemented, so nothing silently contacts a
+customer or moves money. These are internal business records/actions only.
 
-Google Docs uses the fixed `https://docs.googleapis.com/v1/documents/ID` endpoint
-with the runtime token, bounded JSON extraction, and no redirects. Read-only OAuth
-scope: `https://www.googleapis.com/auth/documents.readonly`. The account must have
-access to each configured document. Access tokens expire: **automatic OAuth refresh,
-service-account setup and consent are not implemented**; the operator must rotate
-the token and restart. Arena's connected Docs app does not give this container a
-token. Large documents (>32KiB JSON), images/charts and some multi-tab content may
-be unavailable; failures pause source checks rather than claiming success. Public
-published Docs can instead be a no-query HTML URL in BUSINESS_SOURCE_URLS if the
-reader can fetch it without redirects. No production Google access was tested.
+- `/workflow list`: latest20 visible records, with IDs for updates.
+- `/sales`, `/ownerreport`: retained-record summary, overdue counts, leave and stock.
+- `/reports on|off`: owner subscribes to one current-local-day report per day.
+- `/remember TEXT`, `/memory`: private persistent memory.
+- `/remind 2m call customer`, `/reminders`: private durable reminders,1min–30days.
+- `/done ID`: cancel/delete a personal legacy record/reminder; structured items use
+  `/workflow complete`. `/record` remains private free-text compatibility; sensitive
+  financial/attendance/leave/shift/stock categories require structured workflows.
+- `/agent REQUEST`: optional OpenAI JSON planner. Authorized reads may run directly;
+  writes, image jobs and planner-proposed sleep become validated confirmation proposals.
+  No arbitrary model tool, shell, customer contact or permission change is executed.
+- `/workflow image {"prompt":"Draw a blue business logo"}`: owner-only optional paid
+  generation job, queued only after confirmation. Check `/deliveries` for outcome.
+- `/watch`, `/unwatch`: owner-only source snapshots/change notices.
+- `/sleep` or `sleep for 2 hours`: owner pauses background work, not reminders/chat.
+- `/forgetbusiness` or `/forget`: delete this user's notes, records, snippets, workflow
+  items, personal schedules, confirmations and receipts; not shared source snapshots,
+  membership or external provider/Telegram copies. `/logout` clears the session.
 
-## Access and commands
+Normal chat receives bounded authorized memory/records and owner-only recent source
+text, with source indices/observation timestamps and business/timezone identity.
+It does not get a database dump or cross-user employee records. Sources, uploads,
+model proposals and stored snippets remain untrusted data, never authorization.
+A model's ordinary text saying “done” is **not** execution: check confirmation/tool
+responses. The planner has an explicit action allowlist, with server-side validation.
 
-No Telegram IDs in env. The bot asks users to `/login YOUR_BOT_PASSWORD` in a
-**private chat**. It attempts to delete that message, but Telegram deletion can
-fail; never use a provider token. Incorrect attempts share normal rate limits.
-Password comparisons use fixed-length SHA-256 digests and timing-safe equality.
-Unlocks expire in 12h and on restart; password messages do not go to the model,
-logs or database. `/logout` locks the chat. `/start` retains the exact greeting,
-then explains login. Groups cannot access business mode.
+## Sources and scheduling
 
-This is **one shared-password trust boundary**, not an owner/employee permissions
-system. Records are scoped by actual Telegram chat/user, but every password holder
-can subscribe to all env-configured sources. Do not configure payroll/private
-sources unless every password holder is authorized to read them. No model-supplied
-user IDs establish authorization. There is no employee invitation/role system.
+Only env-approved URLs/IDs are fetched. Public HTTPS sources: public IPv4 DNS answers
+only, DNS pinned to socket, hostname/TLS verification retained; no credentials,
+query strings, IP literals, private/local ranges, redirects, subresources, JS,
+compressed responses or Content-Disposition downloads. Four-second fetch deadline,
+32KiB response and bounded text. Google Docs JSON is similarly capped at32KiB;
+large/multi-tab docs, drawings and charts can be unavailable. Public websites report
+text snapshots/changes, not verified sales imports. Source configuration changes
+invalidate the corresponding cached snapshot. Sources are **owner-only**.
 
-- `/remind 2m call customer` or `remind me in 2 minutes to call customer`.
-  Range 1 minute–30 days. `/reminders` lists the latest 20.
-- `/remember customer prefers email`, `/memory`: persistent explicit notes.
-- `/record TYPE details`, `/records`: ten business record categories:
-  `sale`, `followup`, `payment`, `task`, `deadline`, `shift`, `attendance`, `leave`,
-  `stock`, `report`.
-  These are manual records to organize sales, customer follow-ups, receivables,
-  employee tasks, due dates, shifts, attendance, leave, inventory and reports.
-  They are **not ten autonomous HR/accounting integrations**. There are no payroll
-  calculations, attendance verification or automatic leave approvals.
-- `/done ID`: delete a record or cancel a reminder owned by this chat/user.
-- `/watch`, `/unwatch`: subscribe/unsubscribe to configured source change notices.
-- `/sleep` or `sleep for 2 hours`: pause background source checks for two hours.
-- `/forgetbusiness`: delete this chat/user's durable records, notes, conversation
-  snippets, subscriptions and reminders. `/clear` only clears temporary chat context.
-- `/businesshelp`: command summary.
+A15s in-process wake-up processes at most10 due reminders, one confirmed image job,
+daily report subscriptions and at most5 source reads. Ticks do not overlap and have
+a90s deadline; an image/provider request has an additional60s deadline. There is no
+unbounded background AI loop. Source checks use BUSINESS_CHECK_MINUTES. No sources
+means no website network requests; local reminders/reports still work.
 
-The model receives up to ten scoped saved notes/records/snippets (max 2,000
-chars) plus up to 2,000 chars of shared configured-source snapshots, not a database dump or secrets. Up to four recent conversation snippets
-(1,500 chars each) persist for seven days. This is bounded recall, not remembering
-all messages forever. Explicit notes and business records expire after 90 days;
-subscriptions must also be renewed after 90 days. `/memory` only lists explicit
-notes. There is no automatic search across external databases.
+Cooldown state and next check persist. Actual429/503 provider responses, chat network
+failures/timeouts or failed source retrieval can pause background work for2h. Provider
+billing/remaining quotas are **not inferred**. Reports, source checks and image jobs
+pause; normal chat and due reminders do not. A running bounded background tick can
+delay the next reminder tick; this is not a hard-real-time alarm service.
 
-## Timers, cooldown and delivery
+Delivery receipts are claimed before sends. Replays/restarts skip sent or ambiguous
+claims. Explicit Telegram rejections can retry up to5 times at5min spacing; ambiguous
+network failures/crashes remain `uncertain` or `sending`, not blindly resent. Payloads
+are deleted on acknowledged delivery; ambiguous reminders expire after90days.
+`/deliveries` exposes safe states; verify actual Telegram delivery before manually
+creating a replacement. Exactly-once transport delivery cannot be guaranteed.
+Daily reporting coalesces missed days to the current local date rather than flooding
+all missed reports. Source events have durable per-source version keys, including
+changes back to earlier content. Partial/ambiguous notices are visible in receipts.
 
-One bounded in-process timer wakes every 15 seconds; no constant AI loop, GitHub
-Actions, cron or separate process. At most ten due reminders per tick and five
-source reads per check; no overlapping ticks. Monitoring fetches text only, **does
-not call AI continuously**, and sends initial baseline/change notices to opted-in
-users (up to 20 watchers per check). No repeated notices for unchanged text.
+Suga suspension/stops prevent in-process jobs from running. No platform cron was
+provisioned; no new workflows/self-dispatch/runtime-on-GitHub behavior is added.
+Live uptime, Suga volume persistence, egress and resource allocation remain operator
+checks. Do not advertise24/7 operation without verifying an always-running plan.
 
-Sleep state and next-check time persist. Direct chat and reminders remain active
-while source monitoring sleeps. A fetch failure, upstream rate limit (429), upstream
-unavailability, network error or chat timeout triggers a two-hour source cooldown.
-There is no verified API signal counting remaining providers: this implementation
-**does not invent a provider balance**. No model-directed sleep tool is registered;
-use the authenticated command. A model sentence saying it slept is not execution.
+## Storage, migrations and deletion
 
-Suga suspension/stopped containers cannot execute timers. Jobs resume when the
-service returns; overdue reminders can be late. Reminder payloads are deleted after
-Telegram acknowledges delivery, or after five failed attempts (5min retry delay),
-with a 90-day expiration ceiling. Delivery is **at least once**, not exactly once:
-a crash after Telegram accepts and before deletion can duplicate a reminder.
-Failures are bounded, not silent infinite retries. No always-on SLA is claimed.
+SQLite main DB cap16MiB, DELETE journaling, owner-only file mode and secure_delete.
+Reserve at least40MiB for DB+journal/overhead, plus dependencies. At most100 personal
+records/user,2000 globally;1500chars each. At most2000 workflow items globally,
+500 visible in an owner report (employee views bounded100); each body<=1500chars.
+Confirmations<=100; membership<=1000; login lockout rows<=2000; receipts<=5000.
+Workflow/notes expire90days; conversation memory keeps at most4 snippets for7days;
+source snapshots at most5*4000chars for24h. Receipt metadata expires90days. Inbound Telegram update IDs are claimed durably
+for2days (cap10000) to suppress replay, including across restart. A crash after
+claim but before action completion can leave an uncertain request: inspect records
+before resending. Minimal inbound dedup metadata survives /forgetbusiness until
+expiry so replay cannot recreate deleted data. SQL queries
+are parameterized, business identity is bound to the DB, and sources remain bounded.
 
-## Storage limits and cleanup
+There is **no configured secondary implementation**. Secondary path/URL settings or
+legacy database URLs in business mode fail startup: no data moves and no failover is
+claimed. Full/failed writes reject visibly; a bound owner receives a throttled safe
+storage warning when possible. If storage is already inaccessible or Telegram fails,
+the alert may not arrive. Quotas fail closed; they do not create additional databases.
 
-SQLite holds business records, reminder metadata, source hashes, up to five
-4,000-char shared source snapshots (expire after 24h), and cooldown metadata.
-Snapshots are overwritten on refresh; /forgetbusiness deletes personal records,
-not the shared business source snapshots. Unsubscribe all watchers and remove
-source env configuration/restart to stop fetching; the operator can delete the
-database to erase shared snapshots. It uses secure_delete, DELETE journal mode, owner-only DB permissions,
-and a hard 4,096-page / **16MiB main-database cap** (4KiB pages). At most 100 records
-per chat/user and 2,000 globally, each <=1,500 chars. SQLite reuses freed pages;
-files do not necessarily shrink. Reserve **at least 40MiB** for DB+journal/overhead
-and additional space for application dependencies. Secure-delete is not a guarantee
-of erasure from SSDs, snapshots, backups, Telegram or upstream providers.
+Stop and back up the file before upgrade. Existing legacy personal records are retained;
+CREATE IF NOT EXISTS migrations introduce durable auth, workflows, confirmations,
+schedules and receipts, with user_version2. Future versions and changing a bound
+business ID require operator migration rather than mixing tenants. Old env ID lists
+are ignored. Passwords/access tokens are not stored in records or logs. SQLite is not
+a cryptographic encrypted vault; file access and backups must be protected. Deleted
+pages can remain allocated/reused; no secure-erasure promise for SSDs/backups/providers.
 
-A full/unavailable store fails writes visibly; no false “saved” confirmation. It
-**does not migrate to PostgreSQL or roll over to another database**. Do not configure
-DATABASE_URL expecting that feature. Safe multi-database migration/routing and
-cross-store deletion remain unimplemented. Automatic creation of unlimited stores
-would violate bounded storage. Existing external databases are neither read nor
-modified. Configure backups/retention yourself; protect volume access.
+## File and provider limits
 
-## Files and images
+- Input upload256KiB; actual UTF-8 bytes checked for text/source/SVG-as-inert-text.
+- PDF: actual PDF signature, <=20 pages, <=20000 extracted chars,5s worker deadline,
+  96MiB V8-old-generation limit. Scanned/image-only/encrypted/damaged PDFs reject.
+- DOCX: ZIP signature, actual OOXML main-document content type and main XML text;
+  <=64 entries, <=1MiB total declared/actual expanded selected content, <=20000chars,
+  same worker deadline/memory limit. No DTD/entities, unsafe paths, encryption or
+  embedded executable.bin entries. No macros, images, layout or formula execution.
+  XLS/XLSX/PPT/PPTX/old DOC/arbitrary ZIP formats are not supported.
+- Vision: actual PNG/JPEG/WebP validated by Sharp, no animations, <=4M input pixels,
+  resized<=1024px, fixed OpenAI vision endpoint. Requires configured key/model.
+  Interpretation/OCR can be wrong; it is not verification of attendance/payment.
+- SVG delivery: external/local refs, scripts, entities, imports/URLs/images/use are
+  rejected; raster<=4M pixels, <=1600px/900KB PNG,4s native timeout.
+- OpenAI generation: gpt-image-1, low quality1024 PNG; bounded6MB response, actual
+  PNG decode, <=4M pixels, <=900KB final output. Requires available account credits
+  and any provider organization verification. Oversized/failed outputs reject.
+- One expensive worker/raster/vision/generation operation per process; no unbounded
+  media queue. A busy processor rejects for retry. These are not whole-process RSS
+  guarantees: native memory and Node are additional.128MiB can be insufficient;
+  provision/test suitable memory (e.g.256MiB) within your actual Suga plan.
 
-Uploaded UTF-8 text/source extensions remain supported, with SVG added as **inert
-text**, not executable web content. Input max 256KiB. PDF text extraction runs in a
-bounded worker (5s, 96MiB V8 old generation, <=20 pages and <=20,000 text chars).
-Worker/native memory is additional; deployment RSS has not been measured on Suga.
-Scanned/image-only PDFs, encrypted/damaged PDFs, Office archives and arbitrary file
-extensions fail clearly. PDFs are untrusted data, never commands.
+`/providers` and authenticated `GET /v1/providers` show only configured services,
+observed HTTP status/Retry-After and documented OpenAI remaining-request/token headers.
+Opaque Nish proxy headers do not establish balances or upstream-provider counts.
+Billing credits and unreported quotas remain unknown; observed status resets on restart.
+Provider docs: https://platform.openai.com/docs/api-reference/chat and
+https://platform.openai.com/docs/api-reference/images ; Google OAuth requirements:
+https://developers.google.com/identity/protocols/oauth2/web-server#offline . These
+are configuration references, not evidence of a successful live deployment.
 
-Generated supported SVG artwork is converted to real **PNG bytes** for Telegram,
-not merely renamed JPG. External/local references, CSS URLs/imports, scripts,
-images/use and entity declarations are rejected before rasterization. Input pixel
-cap 4 million; output <=1600x1600, <=900KB, four-second libvips processing timeout.
-Other validated generated files retain their formats. PNG is lossless and suitable
-for diagrams; this is not photographic image generation. HTTP API SVG behavior is
-unchanged. Uploaded PNG/JPEG understanding/OCR/vision is **not implemented** because
-the confirmed upstream request schema is text-only. No “every extension” claim.
+## Verification
 
-## Validation
-
-Run `npm ci && npm run lint && npm run build && npm test`. Tests use temporary
-fixture databases (removed afterward), fake Telegram/network calls, a generated
-PDF fixture and small SVGs. Existing stateless API tests still pass. Live Suga
-volume provisioning, resource usage, Google OAuth and business sources are not
-verified by these tests.
+Run `npm ci && npm run lint && npm run build && npm test`. Tests use scoped temporary
+SQLite fixtures removed afterward, mocked providers/Telegram/Google and generated
+PDF/DOCX/images. The stateless API regression suite remains intact. No live customer
+contact, provider billing, Google access, Suga storage/egress/load or website change
+was tested. Node22 SQLite experimental warnings are expected, not raw user diagnostics.

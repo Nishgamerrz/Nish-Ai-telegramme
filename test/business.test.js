@@ -11,7 +11,7 @@ async function fixture(run){const dir=await mkdtemp(join(tmpdir(),'nish-business
 const msg=(id=1)=>({chat:{id,type:'private'},from:{id},message_id:10});
 test('durable reminders survive restart, remain scoped, deliver then delete; password never reaches model',async()=>fixture(async path=>{
  let now=1000;const sent=[];const telegram={sendMessage:async(...a)=>sent.push(a),deleteMessage:async()=>{}};
- const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'independent test password',TEMPAICHAT_API_TOKEN:'provider'};
+ const env={BUSINESS_DB_PATH:path,BOT_OWNER_PASSWORD:'owner-pass',BOT_CHAT_PASSWORD:'independent test password',TEMPAICHAT_API_TOKEN:'provider'};
  let app=await createBusiness({env,telegram,now:()=>now});const replies=[];
  const send=async x=>replies.push(x);
  const call=(command,args='',id=1,text=`/${command} ${args}`)=>app.handle({message:msg(id),command,args,text,send});
@@ -27,13 +27,13 @@ test('durable reminders survive restart, remain scoped, deliver then delete; pas
  await call('forgetbusiness');assert.equal(app.context(msg()),'');await app.close();
 }));
 test('source checks obey durable two-hour sleep; reminders are not paused',async()=>fixture(async path=>{
- let now=1000,reads=0;const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'separate',BUSINESS_SOURCE_URLS:'["https://example.com/sales"]',BUSINESS_CHECK_MINUTES:'5'};
+ let now=1000,reads=0;const env={BUSINESS_DB_PATH:path,BOT_OWNER_PASSWORD:'owner-pass',BOT_CHAT_PASSWORD:'separate',BUSINESS_SOURCE_URLS:'["https://example.com/sales"]',BUSINESS_CHECK_MINUTES:'5'};
  const app=await createBusiness({env,telegram:{sendMessage:async()=>{}},reader:async()=>{reads++;return 'sales data';},now:()=>now});
  const call=(command,args='')=>app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async()=>{}});
- try{await call('login','separate');await call('watch');await app.tick();assert.equal(reads,1);await call('sleep');now+=3600000;await app.tick();assert.equal(reads,1);now+=3600001;await app.tick();assert.equal(reads,2);}finally{await app.close();}
+ try{await call('ownerlogin','owner-pass');await call('watch');await app.tick();assert.equal(reads,1);await call('sleep');now+=3600000;await app.tick();assert.equal(reads,1);now+=3600001;await app.tick();assert.equal(reads,2);}finally{await app.close();}
 }));
 test('business settings fail closed; private Docs credential only goes to configured Google endpoint',async()=>{
- await assert.rejects(()=>createBusiness({env:{BOT_CHAT_PASSWORD:'x'},telegram:{}}));
+ await assert.rejects(()=>createBusiness({env:{BOT_OWNER_PASSWORD:'owner-pass',BOT_CHAT_PASSWORD:'x'},telegram:{}}));
  assert.throws(()=>createBusinessReader({GOOGLE_DOCS_IDS:'["invalid"]'}));
  let request;const adapter=createBusinessReader({GOOGLE_DOCS_IDS:'["abcdefghijklmno"]',GOOGLE_DOCS_ACCESS_TOKEN:'fake-oauth'},{get:async(...a)=>{request=a;return JSON.stringify({body:{content:[{paragraph:{elements:[{textRun:{content:'Sales 25'}}]}}]}});}});
  assert.match(await adapter.read(adapter.urls[0]),/Sales 25/);assert.equal(request[1].googleDocsAccessToken,'fake-oauth');
@@ -59,20 +59,119 @@ test('PDF worker extracts real text without filesystem temp files',async()=>{
  const result=await parseRichUpload({filename:'sale.pdf',buffer:Buffer.from(pdf)});assert.match(result.files[0].content,/Sale total 25/);
 });
 test('record quotas and 90-day expiration bound storage; sleep persists across restart',async()=>fixture(async path=>{
- let now=1000;let reads=0;const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'password',BUSINESS_SOURCE_URLS:'["https://example.com/data"]'};
+ let now=1000;let reads=0;const env={BUSINESS_DB_PATH:path,BOT_OWNER_PASSWORD:'owner-pass',BOT_CHAT_PASSWORD:'password',BUSINESS_SOURCE_URLS:'["https://example.com/data"]'};
  const telegram={sendMessage:async()=>{}};const reader=async()=>{reads++;return 'bounded snapshot';};let app=await createBusiness({env,telegram,reader,now:()=>now});let reply='';
  const call=(command,args='')=>app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
  try{
- await call('login','password');await call('watch');await app.tick();assert.equal(reads,1);assert.match(app.context(msg()),/bounded snapshot/);
+ await call('ownerlogin','owner-pass');await call('watch');await app.tick();assert.equal(reads,1);assert.match(app.context(msg()),/bounded snapshot/);
  for(let i=0;i<99;i++)await call('remember',`Note ${i}`);
  await call('remember','overflow');assert.match(reply,/quota\/storage/);
  await call('sleep');await app.close();app=await createBusiness({env,telegram,reader,now:()=>now});
  now+=3600000;await app.tick();assert.equal(reads,1);
- now+=91*86400000;await app.tick();await call('login','password');await call('records');assert.equal(reply,'No matching records.');
+ now+=91*86400000;await app.tick();await call('ownerlogin','owner-pass');await call('records');assert.equal(reply,'No matching records.');
  }finally{await app.close();}
 }));
-test('reminder delivery retries are bounded to five failures then payload is deleted',async()=>fixture(async path=>{
- let now=1000,attempts=0,reply='';const app=await createBusiness({env:{BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'password'},telegram:{sendMessage:async()=>{attempts++;throw new Error('mock');}},now:()=>now});
+test('ambiguous reminder delivery is not retried automatically',async()=>fixture(async path=>{
+ let now=1000,attempts=0,reply='';const app=await createBusiness({env:{BUSINESS_DB_PATH:path,BOT_OWNER_PASSWORD:'owner-pass',BOT_CHAT_PASSWORD:'password'},telegram:{sendMessage:async()=>{attempts++;throw new Error('mock');}},now:()=>now});
  const call=(command,args='')=>app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
- try{await call('login','password');await call('remind','1m callback');for(let i=0;i<7;i++){now+=300001;await app.tick();}assert.equal(attempts,5);await call('reminders');assert.equal(reply,'No matching records.');}finally{await app.close();}
+ try{await call('ownerlogin','owner-pass');await call('remind','1m callback');for(let i=0;i<7;i++){now+=300001;await app.tick();}assert.equal(attempts,1);await call('deliveries');assert.match(reply,/uncertain/);}finally{await app.close();}
+}));
+test('durable password sessions, owner binding and expiry survive restart without ID env variables',async()=>fixture(async path=>{
+ let now=Date.UTC(2026,11,14);const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass'};let deleted=0,reply='';
+ const telegram={deleteMessage:async()=>{deleted++;},sendMessage:async()=>{}};let app=await createBusiness({env,telegram,now:()=>now});
+ const call=(command,args='',id=1)=>app.handle({message:msg(id),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
+ try{
+ await call('ownerlogin','owner-pass');assert.match(reply,/Unlocked/);await call('remember','persistent secret note');await app.close();
+ app=await createBusiness({env,telegram,now:()=>now});await call('memory');assert.match(reply,/persistent secret note/);
+ await call('ownerlogin','owner-pass',2);assert.match(reply,/owner already bound/);
+ for(let i=0;i<6;i++)await call('login','wrong',3);assert.match(reply,/Login locked/);
+ await call('login','employee-pass',3);assert.match(reply,/Login locked/);
+ now+=16*60000;await call('login','employee-pass',3);assert.match(reply,/Unlocked/);
+ now+=12*3600000+1;await call('memory');assert.match(reply,/Please unlock/);assert.ok(deleted>=9);
+ let group='';await app.handle({message:{...msg(9),chat:{id:-1,type:'group'}},command:'login',args:'anything',text:'/login anything',send:async s=>{group=s;}});assert.doesNotMatch(group,/password|\/login/);
+ }finally{await app.close();}
+}));
+test('ten permission-aware workflows, confirmation replay protection and durable daily reporting',async()=>fixture(async path=>{
+ let now=Date.UTC(2026,11,14,8),reply='';const sent=[];const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass',BUSINESS_ID:'shop',BUSINESS_TIMEZONE:'Asia/Kolkata'};
+ const telegram={sendMessage:async(...a)=>sent.push(a)};let app=await createBusiness({env,telegram,now:()=>now});
+ const call=(command,args='',id=1)=>app.handle({message:msg(id),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
+ const confirm=async(id=1)=>{const token=reply.match(/\/confirm ([a-f0-9]{24})/)?.[1];assert.ok(token,reply);await call('confirm',token,id);assert.match(reply,/Confirmed/);return token;};
+ const workflow=async(action,body,id=1)=>{await call('workflow',`${action} ${JSON.stringify(body)}`,id);return confirm(id);};
+ try{
+ await call('ownerlogin','owner-pass');await call('login','employee-pass',2);
+ await call('workflow','task {"ref":"x","title":"task","due":"2026-12-14T09:00:00Z"}',2);assert.match(reply,/failed/);
+ await call('approve','2');await confirm();await call('ownerreport','',2);assert.match(reply,/failed/);
+ const token=await workflow('sale',{ref:'invoice-1',amountMinor:2500,currency:'INR',date:'2026-12-14'});
+ await call('confirm',token);assert.match(reply,/failed/);
+ const due=new Date(now+60000).toISOString();
+ await workflow('payment',{ref:'payment-1',title:'Invoice due',amountMinor:2500,currency:'INR',due});
+ for(const action of ['task','followup','deadline'])await workflow(action,{ref:action,title:action,due,assignee:'2'});
+ await workflow('shift',{ref:'shift-1',title:'Morning',due,end:new Date(now+3600000).toISOString(),assignee:'2'});
+ await workflow('attendance',{ref:'attendance-2-in',date:'2026-12-14',status:'in'},2);
+ await workflow('leave',{ref:'leave-2',from:'2026-12-15',to:'2026-12-16',reason:'Personal'},2);
+ await workflow('stock',{ref:'SKU-1',title:'Pens',quantity:2,threshold:5});
+ await call('remember','Owner private business fact');await call('sales');assert.match(reply,/"INR":2500/);assert.match(reply,/SKU-1/);assert.match(reply,/leave pending: 1/);
+ assert.doesNotMatch(app.context(msg(2)),/Owner private business fact|invoice-1|payment-1/);
+ await call('reports','on');await app.tick();const reports=()=>sent.filter(x=>String(x[1]).startsWith('Business shop;')).length;assert.equal(reports(),1);
+ await app.close();app=await createBusiness({env,telegram,now:()=>now});await app.tick();assert.equal(reports(),1);
+ now+=86400000;await app.tick();assert.equal(reports(),2);
+ await call('login','employee-pass',2);await call('workflow','list',2);assert.match(reply,/task/);assert.doesNotMatch(reply,/invoice-1/);
+ }finally{await app.close();}
+}));
+test('explicit unimplemented secondary-store configuration fails closed before moving any data',async()=>fixture(async path=>{
+ await assert.rejects(()=>createBusiness({env:{BUSINESS_DB_PATH:path,BUSINESS_SECONDARY_DB_PATH:path+'.secondary',BOT_CHAT_PASSWORD:'employee',BOT_OWNER_PASSWORD:'owner'},telegram:{}}),/unsupported/);
+ await assert.rejects(()=>createBusiness({env:{BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'same',BOT_OWNER_PASSWORD:'same'},telegram:{}}));
+}));
+test('untrusted model plans cannot elevate an employee; owner sleep and image jobs require confirmation',async()=>fixture(async path=>{
+ let now=Date.UTC(2026,11,14),reply='',action='sleep',generated=0,reads=0;
+ const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass',BUSINESS_SOURCE_URLS:'["https://example.com/sales"]',BUSINESS_CHECK_MINUTES:'5'};
+ const media={plan:async()=>({action,args:action==='image'?{prompt:'A blue logo'}:{}}),generate:async()=>{generated++;return {filename:'generated.png',mediaType:'image/png',buffer:Buffer.from('mock bytes')};}};
+ const app=await createBusiness({env,media,reader:async()=>{reads++;return 'source';},telegram:{sendMessage:async()=>{},sendDocument:async()=>{}},now:()=>now});
+ const call=(command,args='',id=1)=>app.handle({message:msg(id),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
+ const confirm=async()=>{const token=reply.match(/\/confirm ([a-f0-9]{24})/)?.[1];assert.ok(token,reply);await call('confirm',token);assert.match(reply,/Confirmed/);};
+ try{
+ await call('ownerlogin','owner-pass');await call('login','employee-pass',2);await call('approve','2');await confirm();
+ await call('agent','Please take a rest',2);assert.match(reply,/failed/);
+ await call('watch');await app.tick();assert.equal(reads,1);
+ await call('agent','Please take a rest');assert.match(reply,/Proposed sleep/);await confirm();now+=3600000;await app.tick();assert.equal(reads,1);
+ now+=3600001;await app.tick();assert.equal(reads,2);
+ action='image';await call('agent','Draw a blue logo');assert.match(reply,/Proposed image/);assert.equal(generated,0);await confirm();now+=300001;await app.tick();assert.equal(generated,1);await app.tick();assert.equal(generated,1);
+ }finally{await app.close();}
+}));
+test('full storage fails closed, does not claim failover, and alerts the bound owner',async()=>fixture(async path=>{
+ const {DatabaseSync}=await import('node:sqlite');const notices=[];let reply='';
+ const app=await createBusiness({env:{BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass'},telegram:{sendMessage:async(...a)=>notices.push(a)}});
+ const call=(command,args='')=>app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
+ let filler;
+ try{
+ await call('ownerlogin','owner-pass');filler=new DatabaseSync(path);filler.exec('PRAGMA max_page_count=4096; CREATE TABLE test_filler(data BLOB)');
+ for(const size of [131072,1024,32]){for(let i=0;i<20000;i++){try{filler.prepare('INSERT INTO test_filler VALUES(zeroblob(?))').run(size);}catch{break;}}}
+ for(let i=0;i<10&&!notices.length;i++)await call('remember','x'.repeat(1500));
+ assert.match(reply,/failed/);assert.ok(notices.some(x=>/no failover was performed/i.test(x[1])));
+ }finally{filler?.close();await app.close();}
+}));
+test('production bot works without business URLs, Docs, planner or vision; ordinary chat stays gated and usable',async()=>fixture(async path=>{
+ const {startApplication}=await import('../src/index.js');let handler,reply='',calls=0;
+ const env={TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider',BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass',BUSINESS_DB_PATH:path,BUSINESS_SOURCE_URLS:'[]',GOOGLE_DOCS_IDS:'[]',TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/webhook',TELEGRAM_WEBHOOK_SECRET:'fake_webhook',USER_RATE_LIMIT_PER_MINUTE:'120',GLOBAL_RATE_LIMIT_PER_MINUTE:'60'};
+ const app=await startApplication(env,{
+ telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},sendMessage:async(id,text)=>{reply=text;return{message_id:7};},editMessageText:async(id,mid,text)=>{reply=text;}}),
+ aiFactory:()=>({streamChat:async args=>{calls++;assert.doesNotMatch(JSON.stringify(args.messages),/employee-pass|owner-pass|fake-provider/);return{content:'Hello, I can help.'};}}),
+ serverFactory:({botHandler,config})=>{handler=botHandler;assert.equal(config.businessStorage,true);return{listen:async()=>{},close:async()=>{}};},
+ });
+ const update=async text=>handler.handleUpdate({message:{...msg(),text}});
+ try{
+ await update('hello');assert.equal(calls,0);assert.match(reply,/unlock/);
+ await update('/login employee-pass');await update('hello');assert.equal(calls,1);assert.match(reply,/Hello/);
+ await update('/agent help me');assert.equal(calls,2);assert.match(reply,/Hello/);assert.doesNotMatch(reply,/failed/);
+ await update('/remember my business note');assert.match(reply,/Saved/);await update('/memory');assert.match(reply,/my business note/);
+ await update('/remind 2m call customer');assert.match(reply,/Reminder saved/);
+ await update('/ownerlogin owner-pass');await update('/watch');assert.match(reply,/No business sources configured/);assert.doesNotMatch(reply,/failed/);
+ await update('/ownerreport');assert.match(reply,/Sales totals/);
+ }finally{await app.shutdown();}
+}));
+test('inbound Telegram update claims suppress replay across restart without storing message bodies',async()=>fixture(async path=>{
+ const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'employee-pass',BOT_OWNER_PASSWORD:'owner-pass'};
+ let app=await createBusiness({env,telegram:{}});
+ assert.equal(await app.claimUpdate(123,'1:1'),true);assert.equal(await app.claimUpdate(123,'1:1'),false);await app.close();
+ app=await createBusiness({env,telegram:{}});try{assert.equal(await app.claimUpdate(123,'1:1'),false);assert.equal(await app.claimUpdate(124,'1:1'),true);}finally{await app.close();}
 }));
