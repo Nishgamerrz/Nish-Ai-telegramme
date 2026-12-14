@@ -42,7 +42,6 @@ function sendJson(res, statusCode, payload) {
 
 export function createAppServer({
   config,
-  store,
   botHandler,
   logger,
   webhookPath = "/telegram/webhook",
@@ -60,23 +59,7 @@ export function createAppServer({
     }
 
     if (method === "GET" && (pathname === "/" || pathname === "/health" || pathname === "/healthz")) {
-      try {
-        await store.healthCheck();
-        sendJson(res, 200, {
-          ok: true,
-          service: "nish-ai-telegramme",
-          mode: config.telegramMode,
-          db: "connected",
-        });
-      } catch (err) {
-        logger?.error("Health check database probe failed", { error: err });
-        sendJson(res, 503, {
-          ok: false,
-          service: "nish-ai-telegramme",
-          mode: config.telegramMode,
-          db: "unavailable",
-        });
-      }
+      sendJson(res, 200, { ok: true, service: "nish-ai-telegramme", mode: config.telegramMode, storage: "memory-only" });
       return;
     }
 

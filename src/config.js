@@ -73,11 +73,6 @@ export function loadConfig(env = process.env) {
     throw new Error("TEMPAICHAT_API_TOKEN is required (1-4096 non-whitespace characters) and must match Cloudflare Pages.");
   }
 
-  const databaseUrl = String(env.DATABASE_URL || "").trim();
-  if (!databaseUrl) {
-    throw new Error("DATABASE_URL is required for durable PostgreSQL storage.");
-  }
-
   const webhookUrl = String(env.TELEGRAM_WEBHOOK_URL || "").trim();
   if (webhookUrl) {
     let parsedWebhook;
@@ -104,9 +99,6 @@ export function loadConfig(env = process.env) {
     throw new Error("TELEGRAM_WEBHOOK_SECRET may only contain A-Z, a-z, 0-9, _ and - (1-256 chars).");
   }
 
-  const retentionDays = parseBoundedInt(env.RETENTION_DAYS, 0, 0, 3650, "RETENTION_DAYS");
-  const autoPruneExpired = String(env.AUTO_PRUNE_EXPIRED || "false").trim().toLowerCase() === "true";
-
   return Object.freeze({
     telegramBotToken,
     telegramApiBase: String(env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, ""),
@@ -115,17 +107,12 @@ export function loadConfig(env = process.env) {
     telegramWebhookSecret: webhookSecret,
     apiUrl: parsedApiUrl.toString(),
     apiToken,
-    databaseUrl,
     ownerTelegramIds: parseOwnerIds(env.OWNER_TELEGRAM_IDS),
-    retentionDays,
-    autoPruneExpired,
     host: String(env.HOST || "0.0.0.0").trim() || "0.0.0.0",
     port: parseBoundedInt(env.PORT, 3000, 0, 65535, "PORT"),
-    pgPoolMax: parseBoundedInt(env.PG_POOL_MAX, 4, 1, 20, "PG_POOL_MAX"),
-    maxConcurrentChats: parseBoundedInt(env.MAX_CONCURRENT_CHATS, 4, 1, 32, "MAX_CONCURRENT_CHATS"),
+    maxConcurrentChats: parseBoundedInt(env.MAX_CONCURRENT_CHATS, 2, 1, 4, "MAX_CONCURRENT_CHATS"),
     userRateLimitPerMinute: parseBoundedInt(env.USER_RATE_LIMIT_PER_MINUTE, 10, 1, 120, "USER_RATE_LIMIT_PER_MINUTE"),
     recentMessageWindow: parseBoundedInt(env.RECENT_MESSAGE_WINDOW, 16, 4, 60, "RECENT_MESSAGE_WINDOW"),
-    summaryBatchMessages: parseBoundedInt(env.SUMMARY_BATCH_MESSAGES, 12, 4, 48, "SUMMARY_BATCH_MESSAGES"),
     streamEditIntervalMs: parseBoundedInt(env.STREAM_EDIT_INTERVAL_MS, 1200, 400, 10000, "STREAM_EDIT_INTERVAL_MS"),
     requestFirstByteTimeoutMs: parseBoundedInt(env.AI_FIRST_BYTE_TIMEOUT_MS, 30000, 2000, 120000, "AI_FIRST_BYTE_TIMEOUT_MS"),
     requestIdleTimeoutMs: parseBoundedInt(env.AI_IDLE_TIMEOUT_MS, 45000, 2000, 180000, "AI_IDLE_TIMEOUT_MS"),

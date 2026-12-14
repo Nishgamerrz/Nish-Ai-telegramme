@@ -134,7 +134,7 @@ export function createTelegramClient({
           continue;
         }
 
-        throw new TelegramApiError(method, status, description, retryAfter);
+        throw new TelegramApiError(method, status, "Request rejected", retryAfter);
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onCallerAbort);
@@ -143,7 +143,7 @@ export function createTelegramClient({
     throw new TelegramApiError(method, 429, "Rate limit retries exhausted");
   }
 
-  async function sendDocument(chatId, filename, contentBuffer, caption = "", { signal } = {}) {
+  async function sendDocument(chatId, filename, contentBuffer, caption = "", { signal, mediaType = "application/octet-stream" } = {}) {
     const controller = new AbortController();
     const onCallerAbort = () => controller.abort(signal?.reason);
     if (signal?.aborted) onCallerAbort();
@@ -154,7 +154,7 @@ export function createTelegramClient({
       const form = new FormData();
       form.append("chat_id", String(chatId));
       if (caption) form.append("caption", String(caption).slice(0, 1000));
-      const blob = new Blob([contentBuffer], { type: "application/json; charset=utf-8" });
+      const blob = new Blob([contentBuffer], { type: mediaType });
       form.append("document", blob, filename);
 
       const response = await fetchImpl(`${baseUrl}/sendDocument`, {
@@ -168,14 +168,41 @@ export function createTelegramClient({
       }
       const status = response.status || Number(data?.error_code) || 500;
       const description = typeof data?.description === "string" ? data.description.slice(0, 240) : "";
-      throw new TelegramApiError("sendDocument", status, description);
+      throw new TelegramApiError("sendDocument", status, "Request rejected");
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onCallerAbort);
     }
   }
 
+  async function downloadFile(fileId, maxBytes = 2 * 1024 * 1024) {
+    try {
+      const info = await callApi("getFile", { file_id: fileId });
+      if (!info?.file_path || info.file_size > maxBytes) throw new Error();
+      const path = String(info.file_path);
+      if (path.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(path)) throw new Error();
+      const response = await fetchImpl(`${apiBase}/file/bot${botToken}/${path}`, {
+        signal: AbortSignal.timeout(30_000), redirect: "error",
+      });
+      if (!response.ok || Number(response.headers.get("content-length")) > maxBytes) {
+        await response.body?.cancel();
+        throw new Error();
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > maxBytes) throw new Error();
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    } catch {
+      throw new TelegramApiError("downloadFile", 400, "File unavailable, too large, or download timed out");
+    }
+  }
+
   return {
+    downloadFile,
     callApi,
     getMe: (opts) => callApi("getMe", {}, opts),
     getUpdates: ({ offset = 0, timeout = 25, allowedUpdates = ["message", "callback_query"] } = {}, opts = {}) =>

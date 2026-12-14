@@ -23,6 +23,8 @@ const files = CHECK_DIRS.flatMap((d) => collectJsFiles(join(ROOT, d)));
 const errors = [];
 
 const FORBIDDEN_PATTERNS = [
+  { regex: /\b(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdirSync|mkdtemp)\s*\(/,
+    reason: "Runtime and tests must not write files to disk." },
   {
     regex: /child_process[\s\S]{0,120}\bcurl\b/i,
     reason: "Do not invoke curl via subprocess; use native fetch.",

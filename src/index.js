@@ -1,6 +1,5 @@
 import { createBotHandler } from "./bot.js";
 import { loadConfig, loadDotEnvFile } from "./config.js";
-import { createPgPool, createStore, runMigrations } from "./db.js";
 import { createLogger } from "./logger.js";
 import { createNishAiClient } from "./nishAiClient.js";
 import { createPollingRunner } from "./poller.js";
@@ -9,13 +8,11 @@ import { createAppServer } from "./server.js";
 import { createTelegramClient } from "./telegramClient.js";
 
 const BOT_COMMANDS = [
-  { command: "start", description: "Welcome & opt-in settings" },
-  { command: "help", description: "Show bot usage & commands" },
-  { command: "ask", description: "Ask Nish AI (useful in groups)" },
-  { command: "clear", description: "Clear saved memory for this chat" },
-  { command: "privacy", description: "View privacy policy & toggle memory" },
-  { command: "export", description: "Export your saved data as JSON" },
-  { command: "forget", description: "Delete all your stored data" },
+  { command: "start", description: "Welcome and usage" },
+  { command: "help", description: "Chat and file help" },
+  { command: "ask", description: "Ask Nish AI" },
+  { command: "clear", description: "Clear temporary context" },
+  { command: "privacy", description: "How temporary context works" },
 ];
 
 export async function startApplication(env = process.env) {
@@ -26,21 +23,9 @@ export async function startApplication(env = process.env) {
     secrets: [
       config.telegramBotToken,
       config.apiToken,
-      config.databaseUrl,
       config.telegramWebhookSecret,
     ].filter(Boolean),
   });
-
-  const pool = createPgPool({
-    databaseUrl: config.databaseUrl,
-    max: config.pgPoolMax,
-    logger,
-  });
-
-  const appliedMigrations = await runMigrations(pool);
-  logger.info("PostgreSQL connected and migrations checked", { appliedMigrations });
-
-  const store = createStore(pool);
 
   const telegram = createTelegramClient({
     botToken: config.telegramBotToken,
@@ -67,7 +52,6 @@ export async function startApplication(env = process.env) {
 
   const botHandler = createBotHandler({
     config,
-    store,
     aiClient,
     telegram,
     rateLimiter,
@@ -100,7 +84,6 @@ export async function startApplication(env = process.env) {
 
   const appServer = createAppServer({
     config,
-    store,
     botHandler,
     logger,
     webhookPath,
@@ -134,7 +117,6 @@ export async function startApplication(env = process.env) {
         await poller.stop();
       }
       await appServer.close();
-      await pool.end();
       logger.info("Graceful shutdown complete");
     } catch (err) {
       logger.error("Error during shutdown", { error: err });
@@ -143,8 +125,6 @@ export async function startApplication(env = process.env) {
 
   return {
     config,
-    pool,
-    store,
     appServer,
     poller,
     shutdown,
