@@ -123,3 +123,22 @@ it('automatically enables the internal CLI without extra env while preserving us
 it('production bot startup fails closed without durable password configuration',async()=>{
  await assert.rejects(()=>startApplication({TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider'},{telegramFactory:()=>({}),aiFactory:()=>({})}),/BUSINESS_DB_PATH/);
 });
+it('stalled visible progress times out even if upstream never finishes; /cancel frees the slot',async()=>{
+ const {createBotHandler}=await import('../src/bot.js');const {createUserRateLimiter,createConcurrencyLimiter}=await import('../src/rateLimiter.js');
+ let calls=0;const edits=[];const limiter=createConcurrencyLimiter({maxConcurrent:1});let started;
+ const begin=new Promise(r=>{started=r;});
+ const bot=createBotHandler({config:{requestIdleTimeoutMs:15,requestTotalTimeoutMs:1000,streamEditIntervalMs:1},rateLimiter:createUserRateLimiter(),concurrencyLimiter:limiter,telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async(c,id,text)=>edits.push(text)},aiClient:{streamChat:async args=>{calls++;await args.onContent('One');started();return new Promise(()=>{});}}});
+ const update=text=>bot.handleUpdate({message:{message_id:1,from:{id:1},chat:{id:1,type:'private'},text}});
+ try{await update('hello');assert.match(edits.at(-1),/stalled/);assert.equal(limiter.activeCount,0);
+ const active=update('hello again');await begin;await new Promise(r=>setTimeout(r,2));await update('/cancel');await active;assert.equal(limiter.activeCount,0);assert.equal(calls,2);
+ }finally{bot.close();}
+});
+it('preview transport stalls do not block consuming subsequent model deltas',async()=>{
+ const {createBotHandler}=await import('../src/bot.js');const {createUserRateLimiter,createConcurrencyLimiter}=await import('../src/rateLimiter.js');
+ let receivedSecond=false;
+ const bot=createBotHandler({config:{requestTotalTimeoutMs:30,streamEditIntervalMs:0},rateLimiter:createUserRateLimiter(),concurrencyLimiter:createConcurrencyLimiter(),telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async()=>new Promise(()=>{})},aiClient:{streamChat:async args=>{await args.onContent('One');await args.onContent('One two');receivedSecond=true;return new Promise(()=>{});}}});
+ // The task's watchdog frees admission even if a Telegram mock ignores AbortSignal.
+ const active=bot.handleUpdate({message:{message_id:1,from:{id:1},chat:{id:1,type:'private'},text:'hello'}});
+ await new Promise(r=>setTimeout(r,50));assert.equal(receivedSecond,true);bot.close();
+ await active;
+});

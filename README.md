@@ -128,7 +128,7 @@ filesystem operations. Durable bot data is not exposed through this endpoint.
 ## Upgrade and verification
 
 Back up the stopped SQLite file before upgrading. Existing records are retained;
-idempotent table/index migrations set `PRAGMA user_version=2`. Unknown future versions
+idempotent table/index migrations set `PRAGMA user_version=3`. Unknown future versions
 and changes to a bound business identity fail startup. Configure the new independent
 owner password, then bind the owner. Old ID allowlist env variables are ignored.
 Do not expect old shared-source employee permissions to remain: sources are owner-only.
@@ -140,3 +140,36 @@ restart behavior, cooldown/delivery idempotence, full-store failure and owner al
 Google access/refresh failures, provider unknown quotas, file/vision routing and the
 unchanged direct-API handoff contract. Tests are mocked/local; no production tokens,
 website changes, live OpenAI/Google/Suga probes, or new workflows are included.
+
+### Troubleshooting: restart loops or stuck replies
+
+Startup logs now show **allowlisted issue codes**, never raw error bodies or variable
+values. `MISSING_BOT_CHAT_PASSWORD`, `MISSING_BOT_OWNER_PASSWORD` and
+`MISSING_BUSINESS_DB_PATH` mean those required settings were not configured after
+upgrade. `STORAGE_DIRECTORY_UNAVAILABLE` means the volume/parent directory must be
+mounted and writable; the bot does not silently switch to insecure/ephemeral storage.
+`TELEGRAM_AUTH` with401 indicates Telegram rejected authentication; an unknown status
+can be a connection failure. `HTTP_LISTENER`, `TELEGRAM_WEBHOOK`, and
+`TELEGRAM_POLLING` distinguish later startup phases. Review only the safe issue codes;
+never share actual credentials. The npm production/omit-dev warning is not the fatal
+startup error. Suga's UI saying “deployed” is not proof the Node process is healthy.
+
+New users get a Telegram **ForceReply password prompt** on `/start` or their first
+message. Reply with the separate bot password, or use `/login PASSWORD`. `/login`
+without arguments reopens the prompt. Active12h sessions do not prompt repeatedly;
+`/logout` locks the session. Telegram text is **not a masked password form**, and
+best-effort deletion cannot erase Telegram/provider backups. Never enter an API key.
+
+`/cancel` aborts your own reply. Visible text/tool progress has a45s maximum idle
+watchdog, and admitted reply operations have a90s hard deadline including delivery.
+Telegram preview edits no longer block reading the model's SSE stream. Telegram
+operations have bounded waits; the bot rejects excess work promptly instead of
+holding an unbounded queue. On upstream or transport failure it may still be unable
+to deliver the timeout notice, but admission is released for subsequent requests.
+
+Public `fetch_url_markdown`/`deep_scrape` handoffs now use the existing bounded,
+SSRF-protected reader in the bot as well as the separate API. Unsupported browser
+search handoffs tell the model to use upstream `search_web` rather than losing that
+recovery hint. This does not repair an unavailable upstream search provider, bypass
+credentials/rate limits, add a full browser, or make private/redirected/oversized pages
+accessible. Check `/providers` and the configured upstream deployment when tools fail.

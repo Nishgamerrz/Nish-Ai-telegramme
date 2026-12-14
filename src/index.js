@@ -1,3 +1,4 @@
+import {startupDiagnostics} from './startupDiagnostics.js';
 import {createMediaProviders} from './mediaProviders.js';
 import {createProviderRegistry,observedFetch} from './providers.js';
 import { createBusiness } from './business.js';
@@ -61,10 +62,11 @@ export async function startApplication(env = process.env, { telegramFactory = cr
   });
 
   const media=createMediaProviders({env,registry:providers,onCooldown:()=>business?.pause()});
-  business=await businessFactory({env,telegram,providers,media});
+  try{business=await businessFactory({env,telegram,providers,media});}catch(error){error.startupStage='BUSINESS_INITIALIZATION';throw error;}
   if(!business)throw new Error("Bot startup requires BUSINESS_DB_PATH, BOT_CHAT_PASSWORD and BOT_OWNER_PASSWORD; API-only mode uses npm run start:api");
 
   let appServer, poller, botHandler;
+  let startupStage='BOT_INITIALIZATION';
   try {
   const aiClient = aiFactory({
     fetchImpl:providerFetch,
@@ -95,6 +97,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     logger,
   });
 
+    startupStage='TELEGRAM_AUTH';
     const me = await telegram.getMe();
     botHandler.setBotInfo({ id: me?.id, username: me?.username || "" });
     logger.info("Authenticated with Telegram Bot API", {
@@ -126,10 +129,12 @@ export async function startApplication(env = process.env, { telegramFactory = cr
       webhookPath,
     });
 
+    startupStage='HTTP_LISTENER';
     await appServer.listen();
 
     poller = null;
     if (config.telegramMode === "webhook") {
+      startupStage='TELEGRAM_WEBHOOK';
       await telegram.setWebhook({
         url: config.telegramWebhookUrl,
         secretToken: config.telegramWebhookSecret,
@@ -141,6 +146,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
         botHandler,
         logger,
       });
+      startupStage='TELEGRAM_POLLING';
       await poller.start();
     }
 
@@ -171,12 +177,12 @@ export async function startApplication(env = process.env, { telegramFactory = cr
       poller,
       shutdown,
     };
-  } catch {
+  } catch (error) {
     botHandler?.close();
     statelessApi.close();
     await business?.close();
     await appServer?.close().catch(() => {});
-    throw new Error("Bot startup failed; check configuration and outbound service access");
+    throw Object.assign(new Error('Bot startup failed; check safe startup diagnostics'),{startupStage,status:Number(error?.status)||0});
   }
 }
 
@@ -197,7 +203,7 @@ if (isDirectRun) {
         ts: new Date().toISOString(),
         level: "error",
         msg: "Failed to start Nish AI Telegram Bot",
-        error: "Check required configuration and outbound service access; details withheld for safety",
+        issues: startupDiagnostics(process.env,err),
       })
     );
     process.exit(1);

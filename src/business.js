@@ -40,8 +40,8 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
   if(oldTenant&&oldTenant!==tenant){db.close();throw new Error('Use a separate database for a different business identity');}
   db.prepare("INSERT OR IGNORE INTO meta VALUES('businessIdentity',?)").run(tenant);
   const version=Number(db.prepare('PRAGMA user_version').get().user_version);
-  if(version>2){db.close();throw new Error('Unsupported future database schema');}
-  db.exec(`CREATE TABLE IF NOT EXISTS job_receipts(id TEXT PRIMARY KEY,scope TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS received_updates(id INTEGER PRIMARY KEY,scope TEXT NOT NULL,created INTEGER NOT NULL); PRAGMA user_version=2;`);
+  if(version>3){db.close();throw new Error('Unsupported future database schema');}
+  db.exec(`CREATE TABLE IF NOT EXISTS job_receipts(id TEXT PRIMARY KEY,scope TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS received_updates(id INTEGER PRIMARY KEY,scope TEXT NOT NULL,created INTEGER NOT NULL); PRAGMA user_version=3;`);
   const auth=createBusinessAuth({db,env,now});let busy=false,closed=false,timer,controller;
   const get=k=>db.prepare('SELECT value FROM meta WHERE key=?').get(k)?.value;
   const set=(k,v)=>db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(k,String(v));
@@ -163,16 +163,22 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
     start(){timer=setInterval(tick,15000);timer.unref();},
     async close(){if(closed)return;closed=true;clearInterval(timer);controller?.abort();while(busy)await new Promise(r=>setTimeout(r,10));db.close();},
     tick,
-    async handle({message,command,args='',text,send}){
+    async handle({message,command,args='',text,rawText,send}){
       if(message.chat.type!=='private'){await send('Please use this bot in a private chat.');return true;}
       const scope=`${message.chat.id}:${message.from.id}`;
-      if(command==='start'){await send('Hi! How can I help you today!');await send('Unlock with /login your separate bot password.');return true;}
-      if(command==='login'||command==='ownerlogin'){
+      async function prompt(owner=false){auth.prompt(scope,owner);await send('Please unlock: enter the '+(owner?'owner':'bot')+' password in your next message, or use /login PASSWORD. Never send provider keys.',{reply_markup:{force_reply:true,input_field_placeholder:'Password'}});}
+      if(command==='start'){await send('Hi! How can I help you today!');if(!auth.authenticated(scope))await prompt();return true;}
+      const pending=auth.pending(scope);
+      if(command==='login'||command==='ownerlogin'||(!command&&!auth.authenticated(scope)&&pending)){
+        if((command==='login'||command==='ownerlogin')&&!args){await prompt(command==='ownerlogin');return true;}
         await telegram.deleteMessage?.(message.chat.id,message.message_id).catch(()=>{});
-        try{await send(await auth.login(scope,args,command==='ownerlogin')?'Unlocked for 12 hours. /businesshelp lists durable commands.':'Incorrect password.');}
-        catch(error){await storageAlert(error);await send('Login locked, storage unavailable or owner already bound. Try again later.');}return true;
+        try{
+          const ok=await auth.login(scope,command?args:(rawText??text),command==='ownerlogin'||(!command&&Boolean(pending?.owner)));
+          if(ok){auth.clearPrompt(scope);await send('Unlocked for 12 hours. /businesshelp lists durable commands.');}
+          else{await prompt(command==='ownerlogin'||Boolean(pending?.owner));await send('Incorrect password. Please try again in the password prompt.');}
+        }catch(error){await storageAlert(error);await send('Login locked, storage unavailable or owner already bound. Try again later.');}return true;
       }
-      if(!auth.authenticated(scope)){await send('Please unlock with /login your separate bot password.');return true;}
+      if(!auth.authenticated(scope)){await prompt();return true;}
       if(command==='logout'){auth.logout(scope);await send('Locked.');return true;}
       try{
         if(command==='agent'){
