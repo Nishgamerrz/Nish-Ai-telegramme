@@ -90,3 +90,32 @@ it('AI deadlines replace Thinking, release the chat slot and ignore late callbac
   const count=edits.length;await late('should not appear');assert.equal(edits.length,count);
   await update();assert.equal(calls,2);bot.close();
 });
+
+it('automatically enables the internal CLI without extra env while preserving user isolation',async()=>{
+  const minimal = {
+    TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'short_ok',
+    TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/telegram/webhook',TELEGRAM_WEBHOOK_SECRET:'test_secret',
+  };
+  const first=loadConfig(minimal),second=loadConfig(minimal);
+  assert.equal(first.virtualCliIds,null);
+  assert.match(first.virtualCliToken,/^[a-f0-9]{64}$/);
+  assert.notEqual(first.virtualCliToken,second.virtualCliToken);
+  assert.equal(loadConfig({...minimal,VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS:'1'}).virtualCliIds.has('1'),true);
+  const results=[];let handler;
+  const app=await startApplication(minimal,{
+    telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},
+      downloadFile:async()=>Buffer.from('private file'),sendMessage:async()=>({message_id:1}),editMessageText:async()=>{}}),
+    serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
+    aiFactory:()=>({streamChat:async args=>{
+      const pwd=await args.executeTool({name:'run_virtual_cli',args:{command:'pwd'}});
+      const read=await args.executeTool({name:'read_workspace_file',args:{path:'private.txt'}});
+      results.push({pwd,read});return{content:'completed'};
+    }}),
+  });
+  try {
+    await handler.handleUpdate({message:{message_id:1,from:{id:1},chat:{id:10,type:'private'},text:'read',document:{file_id:'fake',file_name:'private.txt'}}});
+    await handler.handleUpdate({message:{message_id:2,from:{id:2},chat:{id:10,type:'private'},text:'read'}});
+    assert.equal(results[0].pwd.content,'/workspace');assert.equal(results[1].pwd.content,'/workspace');
+    assert.equal(results[0].read.content,'private file');assert.equal(results[1].read.ok,false);
+  } finally {await app.shutdown();}
+});

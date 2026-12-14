@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -107,8 +108,11 @@ export function loadConfig(env = process.env) {
     workspaceChatBytes: parseBoundedInt(env.WORKSPACE_CHAT_BYTES, 524288, 262144, 524288, "WORKSPACE_CHAT_BYTES"),
     workspaceTotalBytes: parseBoundedInt(env.WORKSPACE_TOTAL_BYTES, 8388608, 524288, 8388608, "WORKSPACE_TOTAL_BYTES"),
     globalRateLimit: parseBoundedInt(env.GLOBAL_RATE_LIMIT_PER_MINUTE, 30, 1, 60, "GLOBAL_RATE_LIMIT_PER_MINUTE"),
-    virtualCliToken: String(env.VIRTUAL_CLI_API_TOKEN || "").trim(),
-    virtualCliIds: parseOwnerIds(env.VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS),
+    // Internal capability only: generated afresh for each application startup if unset.
+    virtualCliToken: String(env.VIRTUAL_CLI_API_TOKEN || "").trim() || randomBytes(32).toString("hex"),
+    // No extra env is required. An optional nonempty list restricts access further.
+    virtualCliIds: String(env.VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS || "").trim()
+      ? parseOwnerIds(env.VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS) : null,
     curlHosts: new Set(String(env.VIRTUAL_CLI_CURL_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(s => /^[a-z0-9.-]+$/.test(s))),
     tunnelConfigured: Boolean(env.CLOUDFLARE_TUNNEL_TOKEN),
     telegramBotToken,

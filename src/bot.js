@@ -149,7 +149,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
       try {
         if (rateLimiter.check(uid).limited || globalRate.check("global").limited) { await send("Please wait a minute before sending more requests."); return; }
         if (command === "privacy" || command === "help" || command === "export") {
-          await send("I keep only bounded temporary chat and text-file context in RAM for up to 15 minutes of inactivity. Restart/shutdown clears it. No database or volume storage, permanent memory, exports, or cross-user sharing. Files/context are sent to Nish AI as untrusted data. Supported uploads: UTF-8 text, Markdown, JSON, CSV, logs and source text (256 KiB). No PDFs/images/archives. /clear clears this chat; /forget clears all your active contexts. CLI tools require administrator authorization and support only restricted RAM operations, not a host shell."); return;
+          await send("I keep only bounded temporary chat and text-file context in RAM for up to 15 minutes of inactivity. Restart/shutdown clears it. No database or volume storage, permanent memory, exports, or cross-user sharing. Files/context are sent to Nish AI as untrusted data. Supported uploads: UTF-8 text, Markdown, JSON, CSV, logs and source text (256 KiB). No PDFs/images/archives. /clear clears this chat; /forget clears all your active contexts. The internal CLI starts automatically with Telegram-scoped sessions and supports only restricted RAM operations, not a host shell. Administrators may optionally restrict access."); return;
         }
         if (["clear", "new", "forget"].includes(command)) {
           if ([...busy].some(k => k.endsWith(`:${uid}`))) { await send("Wait for your active reply before clearing context."); return; }
