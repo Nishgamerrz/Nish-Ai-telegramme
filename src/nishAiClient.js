@@ -1,3 +1,4 @@
+import {setTimeout as delay} from 'node:timers/promises';
 import {readPublicPage} from './publicReader.js';
 import { boundWorkspaceFiles } from "./fileTools.js";
 import { consumeSseStream } from "./sse.js";
@@ -80,8 +81,8 @@ export function mapHttpErrorToSafeError(status, retryAfterHeader = "") {
   }
   if (status === 502 || status === 503 || status === 504) {
     return new NishAiError(
-      `Nish AI service is temporarily unavailable (${status}). Please try again shortly.`,
-      { code: "UPSTREAM_UNAVAILABLE", status }
+      `Nish AI service is temporarily unavailable (${status}). ${retryAfterSeconds ? `Please wait ${retryAfterSeconds}s before trying again.` : "Please try again shortly."} This is an upstream service failure, not a saved-file/database error.`,
+      { code: "UPSTREAM_UNAVAILABLE", status, retryAfterSeconds }
     );
   }
   if (status === 413) {
@@ -202,6 +203,21 @@ export function createNishAiClient({
     throw new Error("NishAiClient requires apiUrl and apiToken.");
   }
 
+  // Retry only an explicit gateway-unavailable response before the first stream.
+  // Never replay a tool continuation, network-ambiguous POST, or partial stream.
+  async function fetchResponse(init, allowRetry) {
+    const response = await fetchImpl(apiUrl, init);
+    if (!allowRetry || ![502,503,504].includes(response.status) || init.signal.aborted) return response;
+    const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+    // A long server cooldown should be shown to the user, not ignored or slept through.
+    if (retryAfter > 2) return response;
+    await cancelBodyQuietly(response);
+    logger?.info?.("Nish AI transient gateway failure; retrying initial request once", {status:response.status});
+    await delay(Math.max(500, retryAfter * 1000), undefined, {signal:init.signal});
+    init.signal.throwIfAborted();
+    return fetchImpl(apiUrl, init);
+  }
+
   async function streamChat({
     messages,
     memorySummary = "",
@@ -304,7 +320,7 @@ export function createNishAiClient({
         }
         let response;
         try {
-          response = await fetchImpl(apiUrl, {
+          response = await fetchResponse({
             method: "POST",
             headers: {
               Authorization: `Bearer ${apiToken}`,
@@ -314,7 +330,7 @@ export function createNishAiClient({
             body: serializedPayload,
             redirect: "manual",
             signal: masterAbort.signal,
-          });
+          }, round === 0);
         } catch (err) {
           clearTimeout(idleTimer);
           if (timedOutReason) {

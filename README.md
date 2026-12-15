@@ -335,3 +335,22 @@ was read. The parser attempts compatible PDF/A, PDF/X/VT and PDF/UA content but 
 not certify those standards. Locked/corrupt/unsupported files may still fail.
 See [PDF_READING](docs/PDF_READING.md) for exact limits, resource requirements and the
 remaining unsupported formats. This is not universal support for every extension.
+
+### Nish AI gateway 502/503/504 errors
+
+`UPSTREAM_UNAVAILABLE` with HTTP 503 means the configured `TEMPAICHAT_API_URL`
+returned a service-unavailable response. It does not diagnose a PostgreSQL/file-table
+failure, and a running Telegram process does not prove its AI endpoint is healthy.
+The client retries an explicit 502/503/504 **once**, only on the initial request before
+streaming or client-tool execution, after a short wait. `Retry-After` up to two seconds
+is honored; longer cooldowns are reported without retrying early. Existing first-byte,
+total, and cancellation deadlines cover the retry too. Authentication errors, rate
+limits, ambiguous network failures, partial streams, and tool continuations are not
+replayed automatically. No alternate URL/provider or credentials are guessed.
+
+If 503 persists after redeploying this version, the operator must inspect the configured
+Nish API service's own logs and provider availability/quota/configuration. Verify the
+existing `TEMPAICHAT_API_URL` and Sensitive `TEMPAICHAT_API_TOKEN` in the bot service;
+do not paste their values into chat or logs. This repo cannot repair an upstream service
+outage. A status-0 chat log alone has no HTTP status and may indicate network failure,
+cancellation, or another local error; do not infer its cause from that number alone.
