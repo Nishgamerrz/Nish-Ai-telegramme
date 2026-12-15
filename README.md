@@ -297,3 +297,18 @@ buttons and natural-language resend do not require that upstream change. Scope c
 from Telegram, never from a model-supplied user/chat/recipient argument. Up to4 saved-file
 tool deliveries are allowed per turn; exact repeated requests reuse the same result.
 No arbitrary filesystem paths, URLs or cross-user sending are supported.
+
+### Select a database from Telegram
+
+Configure `AI_DATABASE_URL_1`, `AI_DATABASE_URL_2`, etc. as Sensitive variables on the
+**bot's Suga service**, then ask `read sales.pdf from database 1` or
+`find the sales PDF in database 1, read it and explain the total`. Numbered discovery
+has no small target-count cap; query/turn/storage limits still apply. Existing
+`DATABASE_URL` is slot1 and must match `AI_DATABASE_URL_1` if both are set.
+
+Only this bot's checkpoint schema and currently owned saved files are readable; no
+arbitrary SQL/table browsing or silent other-database fallback. File bytes and ownership
+are checked before supported content enters the workspace. Vercel's env is not copied
+to Suga automatically. See [TELEGRAM_DATABASE_FILES](docs/TELEGRAM_DATABASE_FILES.md)
+for exact configuration, source format, startup-authority and compatibility limits.
+No web/API/file-manager routes or shared API/Web password changes were added here.

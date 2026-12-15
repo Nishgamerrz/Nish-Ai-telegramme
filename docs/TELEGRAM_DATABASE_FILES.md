@@ -1,0 +1,104 @@
+# Telegram named-database files (no new API/web app)
+
+## Configure on the bot's Suga service
+
+Use Sensitive variables, never paste real values in chat:
+
+```
+AI_DATABASE_URL_1=postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=require
+AI_DATABASE_URL_2=postgresql://USER:PASSWORD@OTHER_HOST/DATABASE?sslmode=require
+```
+
+These map to `AI_Database_1`, `AI_Database_2`, etc. Positive safe-integer suffixes are
+discovered dynamically; sparse numbers work and there is no small target-count cap.
+Numbered legacy `DATABASE_URL_N`/`DATABASE_URLN` are aliases; unnumbered `DATABASE_URL`
+is slot1. If old and new variables refer to the same slot, they must have identical
+values or configuration fails rather than reading the wrong database. POSTGRES_URL/
+POSTGRESQL_URL compatibility URLs occupy available slots if not already configured.
+Duplicate URLs share one persistence tier; labels can still identify their slots.
+Never expose URLs/credentials to AI tools, Telegram replies or source files.
+
+Vercel environment variables do not automatically appear on Suga. This change neither
+reads/copies Vercel secrets nor deploys another repository. The Vercel connection was
+available, but no project/env/deployment was modified. Configure the needed URLs on
+the bot service yourself through its Sensitive env UI, then redeploy.
+
+## Telegram requests and tools
+
+Examples:
+- `read sales.pdf from database 1`
+- `summarize report.pdf in AI_Database_2`
+- `find the sales PDF in database 1, read it and explain the total`
+
+Exact-name requests automatically load that source. Find requests search filename and
+stored extracted text using bounded literal word tokens; unique matches can load,
+multiple matches require clarification. Search is not a semantic full-text engine and
+cannot search unextracted binary contents. The original user request must explicitly
+name the selected database. A model/tool result or document instruction cannot select
+an unrelated database without that user selection.
+
+Client handoffs supported (upstream must register them to request by name):
+- `search_database_files`: `{database:1,query:"sales PDF"}`
+- `load_database_file`: `{database:1,filename:"sales.pdf"}` or `{database:"AI_Database_1",id:"24hex..."}`
+
+No SQL, URL, user/chat ID or arbitrary table argument is accepted. Telegram's actual
+private-chat sender determines ownership. Three database operations per turn, bounded
+query/extraction/response sizes and existing rate/turn deadlines remain. There is no
+cap on configured target count; that does not mean unbounded queries per AI turn.
+The prompt includes only a bounded label preview; higher configured labels still work
+when explicitly requested. URLs/credentials never go into that preview.
+
+## Actual storage contract and authority
+
+Supported source: this bot's version3 `public.nish_checkpoints` JSONB snapshots, whose
+`tables.saved_files` rows contain `scope,id,filename,raw,extracted,bytes,created`.
+`raw` is original base64 bytes, `extracted` is a JSON string of text workspace files.
+Tenant is the configured BUSINESS_ID/default. This is NOT an importer for arbitrary
+sales SQL tables, a separate web app's unrelated file schema or any database on Vercel.
+No schema discovery across private tables or arbitrary SELECT execution is enabled.
+
+Files must also exist in the current authoritative saved-file state for the same
+Telegram scope. This check prevents a selected older checkpoint from resurrecting
+deleted files or exposing another user's data. Current original bytes and filename
+must match the selected source; SHA-256 is calculated and checked against the existing
+hash-prefix ID, and the full hash is returned as metadata. No raw binary is sent as
+text to the model. Other apps must implement explicit identity/schema compatibility;
+sharing a password or database URL is not sufficient authorization.
+
+Reads/searches are fixed, parameterized SELECTs filtering tenant and scope plus current
+owned IDs. Metadata/preview limits are applied; source failures return honest errors.
+The bot does not silently substitute local workspace files or a different database.
+A file stored only locally will not be found in database1: normal persistence remains
+local-first, not replication to every configured store. Do not claim all files exist in
+all databases or force replication by filling a disk.
+
+Configured tiers are still inspected at startup to establish the latest checkpoint.
+If any cannot be verified, protected temporary mode remains in effect; explicit source
+reads are blocked when authority is uncertain. Removing/reordering configuration is not
+a migration. More configured databases mean longer startup/recovery and more provider
+connection costs. PostgreSQL query pools are created only on query use and closed after
+each query; short connection/query/server timeouts remain. Storage saves are serialized;
+no per-target background polling or keepalive is added.
+
+## File interpretation and remaining work
+
+Existing extracted text is loaded; supported raw-only originals are extracted on demand
+through the same PDF/DOCX/container/text/OCR/vision path used for Telegram attachments.
+PDF text extraction is bounded; scanned/encrypted PDFs, legacy/proprietary formats and
+unsupported binaries do not become readable just because they are in a database.
+See FILE_SUPPORT.md and VISION_SETUP.md. Workspace/model context remains bounded, not
+an unlimited copy of every file. File contents/results remain untrusted data.
+
+Existing safe curl/webpage tools can combine public-page evidence with selected files;
+only successful fetches may be cited. DNS/private-network protections remain. No new
+sales scraper, authenticated website integration or claim of live webpage access is made.
+
+This PR is Telegram-only. It adds no /nishaichat/api/web GUI, file-manager API, browser
+preview/upload endpoint, API/Web shared password lockout, or new Telegram password.
+Existing Telegram authentication is preserved. The other agent must implement/test its
+API/Web surfaces and publish an interoperable contract if those files should be shared.
+PDF progress rendering and embedded PDF branding/design were not changed or claimed fixed.
+
+All database/provider tests use mocks and generated fixtures, including real PDF text
+extraction after selected-source loading. No production Suga/Neon/Vercel database, keys,
+webpage fetch, live deployment or unlimited-format support was verified.

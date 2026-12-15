@@ -1,7 +1,7 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
 const hash=s=>createHash('sha256').update(String(s)).digest('hex');
 export function createBusinessAuth({db,env,now}){
- const secrets=Object.entries(env).filter(([key])=>!['BOT_CHAT_PASSWORD','BOT_OWNER_PASSWORD'].includes(key)&&/(TOKEN|SECRET|API_KEY|DATABASE_URL|PASSWORD)$/.test(key)).map(([,value])=>value).filter(Boolean);
+ const secrets=Object.entries(env).filter(([key])=>!['BOT_CHAT_PASSWORD','BOT_OWNER_PASSWORD'].includes(key)&&/(TOKEN|SECRET|API_KEY|DATABASE_URL(?:_?\d+)?|PASSWORD)$/.test(key)).map(([,value])=>value).filter(Boolean);
  const ownerEnabled=Boolean(env.BOT_OWNER_PASSWORD&&env.BOT_OWNER_PASSWORD!==env.BOT_CHAT_PASSWORD&&!secrets.includes(env.BOT_OWNER_PASSWORD));
  if(!env.BOT_CHAT_PASSWORD||env.BOT_CHAT_PASSWORD.length>4096)throw new Error('Nonempty chat password required');
  db.exec(`CREATE TABLE IF NOT EXISTS members(scope TEXT PRIMARY KEY,role TEXT NOT NULL,approved INTEGER NOT NULL DEFAULT 0);

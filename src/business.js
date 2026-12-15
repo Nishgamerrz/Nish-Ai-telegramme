@@ -16,7 +16,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
   env={...env,BOT_CHAT_PASSWORD:env.BOT_CHAT_PASSWORD||env.CHAT_KEY,BUSINESS_DB_PATH:env.BUSINESS_DB_PATH||env.SQLITE_PATH};
   if(!env.BOT_CHAT_PASSWORD)return null;
   if(typeof env.BOT_CHAT_PASSWORD!=='string'||!env.BOT_CHAT_PASSWORD.trim()||env.BOT_CHAT_PASSWORD.length>4096)throw new Error('A nonempty chat password is required');
-  const secretValues=Object.entries(env).filter(([key])=>/(TOKEN|SECRET|API_KEY|DATABASE_URL|PASSWORD)$/.test(key)).map(([,value])=>value);
+  const secretValues=Object.entries(env).filter(([key])=>/(TOKEN|SECRET|API_KEY|DATABASE_URL(?:_?\d+)?|PASSWORD)$/.test(key)).map(([,value])=>value);
   const redact=value=>redactText(value,secretValues);
   const docs=createBusinessReader(env);
   reader ||= docs.read;
@@ -193,6 +193,33 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
     },
     pause,
     savedFiles,
+    get databases(){return storage.databases||[];},
+    async searchDatabaseFiles(message,args){
+      if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['database','query'].includes(k))||typeof args.query!=='string'||!args.query.trim()||args.query.length>200)throw new Error('Invalid search');
+      const number=String(args.database).match(/^(?:AI_Database_)?([1-9]\d*)$/i)?.[1];if(!number||!Number.isSafeInteger(Number(number)))throw new Error('Invalid database');
+      const own=savedFiles.list(message);if(!own.length)return [];
+      const rows=await storage.searchDatabaseFiles(`AI_Database_${Number(number)}`,`${message.chat.id}:${message.from.id}`,args.query,own.map(f=>f.id));
+      return rows.filter(row=>own.some(f=>f.id===row.id&&f.filename===row.filename)).slice(0,10);
+    },
+    async loadDatabaseFile(message,args){
+      if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['database','id','filename'].includes(k))||Boolean(args.id)===Boolean(args.filename))throw new Error('Expected database and one file selector');
+      const number=String(args.database).match(/^(?:AI_Database_)?([1-9]\d*)$/i)?.[1];if(!number||!Number.isSafeInteger(Number(number)))throw new Error('Invalid database label');
+      const label=`AI_Database_${Number(number)}`;
+      if(args.id&&!(typeof args.id==='string'&&/^[a-f0-9]{24}$/.test(args.id)))throw new Error('Invalid file ID');
+      if(args.filename&&(typeof args.filename!=='string'||args.filename.length>120))throw new Error('Invalid filename');
+      // Current authoritative ownership/deletion wins over old copies in a selected tier.
+      const own=savedFiles.list(message).filter(f=>args.id?f.id===args.id:f.filename.toLowerCase()===args.filename.toLowerCase());
+      if(own.length!==1)throw new Error('Current saved file missing or ambiguous');
+      const scope=`${message.chat.id}:${message.from.id}`;
+      const row=await storage.readDatabaseFile(label,scope,{id:own[0].id});
+      if(!row||row.id!==own[0].id||typeof row.raw!=='string'||row.raw.length>2796204||typeof row.extracted!=='string'||Buffer.byteLength(row.extracted)>90000)throw new Error('File unavailable in selected database');
+      const buffer=Buffer.from(row.raw,'base64'),current=savedFiles.get(message,row.id);
+      try{if(!buffer.equals(current.buffer)||row.filename!==current.filename)throw new Error('Stale or invalid database file');
+        const files=JSON.parse(row.extracted);if(!Array.isArray(files)||files.length>8||files.some(f=>!f||typeof f.filename!=='string'||typeof f.content!=='string'))throw new Error('Invalid stored extraction');
+        const sha256=createHash('sha256').update(buffer).digest('hex');if(!sha256.startsWith(row.id))throw new Error('File integrity mismatch');
+        return {id:row.id,database:label,filename:current.filename,sha256,buffer,files};
+      }catch(error){buffer.fill(0);throw error;}finally{current.buffer.fill(0);}
+    },
     getRequest(message){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope))return null;return db.prepare('SELECT prompt,partial,state FROM chat_requests WHERE scope=?').get(scope)||null;},
     async saveRequest(message,prompt,partial,state){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope)||!['pending','interrupted','completed'].includes(state))return;db.prepare('INSERT OR REPLACE INTO chat_requests VALUES(?,?,?,?,?)').run(scope,redact(prompt).slice(0,4000),redact(partial).slice(-1500),state,now());await flush();},
     recall(message,options={}){

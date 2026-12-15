@@ -4,6 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createBusiness} from '../src/business.js';
+import {salesPdf} from './pdfFixture.js';
 const message=id=>({chat:{id,type:'private'},from:{id}});
 test('saved original bytes, extracted workspace and explicit preferences survive restart and remain private; deletion persists',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'saved-files-'));const env={BOT_CHAT_PASSWORD:'fake-pass',BUSINESS_DB_PATH:join(dir,'data.sqlite')};let app,reply='',download;
@@ -103,4 +104,36 @@ test('generated file mention gets a working download button and AI send_saved_fi
  await app.shutdown();app=await start();await handler.handleUpdate({callback_query:{id:'callback-1',from:{id:1},message:{chat:{id:1,type:'private'}},data:button.callback_data}});assert.equal(sends.length,2);assert.deepEqual(acks,['callback-1']);
  await update('Please return my earlier document');assert.equal(sends.length,3);assert.equal(sends[2].body,'%PDF-1.4 generated');
  }finally{await app?.shutdown();await rm(dir,{recursive:true,force:true});}
+});
+test('selected database file read enforces current ownership, source availability and deletion',async()=>{
+ let app;const rows=new Map();
+ const storage={initial:null,uncertain:false,mode:'suga',warning:'',databases:['AI_Database_1','AI_Database_2'],save:async snapshot=>{for(const row of snapshot.tables.saved_files||[])if(!rows.has(row.id))rows.set(row.id,{...row});},close:async()=>{},readDatabaseFile:async(label,scope,selector)=>{if(label!=='AI_Database_1')return null;const row=rows.get(selector.id);return row?.scope===scope?row:null;}};
+ app=await createBusiness({env:{BOT_CHAT_PASSWORD:'fake-pass'},telegram:{},storageFactory:async()=>storage});
+ const login=id=>app.handle({message:message(id),command:'login',args:'fake-pass',send:async()=>{}});
+ try{
+ await login(1);await login(2);const id=await app.savedFiles.save(message(1),{filename:'sales.pdf',buffer:Buffer.from('%PDF-1.4 sales'),files:[{filename:'sales.pdf.txt',content:'Sales total 100'}]});
+ const selected=await app.loadDatabaseFile(message(1),{database:1,filename:'sales.pdf'});assert.equal(selected.database,'AI_Database_1');assert.match(selected.files[0].content,/Sales total 100/);selected.buffer.fill(0);
+ await assert.rejects(()=>app.loadDatabaseFile(message(2),{database:1,id}));await assert.rejects(()=>app.loadDatabaseFile(message(1),{database:2,id}));await assert.rejects(()=>app.loadDatabaseFile(message(1),{database:1,id,userId:2}));
+ app.savedFiles.remove(message(1),id);await assert.rejects(()=>app.loadDatabaseFile(message(1),{database:1,id}));assert.ok(rows.has(id)); // Stale source copy must not resurrect a deleted file.
+ }finally{await app.close();}
+});
+test('Telegram selected-database request loads only that source and never silently substitutes local workspace',async()=>{
+ const {startApplication}=await import('../src/index.js');let app,business,handler,request;let sourceReads=0;
+ const sourceRows=new Map(),storage={initial:null,uncertain:false,mode:'suga',warning:'',databases:['AI_Database_1','AI_Database_2'],save:async snapshot=>{for(const row of snapshot.tables.saved_files||[])sourceRows.set(row.id,{...row});},close:async()=>{},searchDatabaseFiles:async(label,scope,query,ids)=>label==='AI_Database_1'?[...sourceRows.values()].filter(r=>r.scope===scope&&ids.includes(r.id)&&r.filename.includes(query)).map(({id,filename})=>({id,filename})):[],readDatabaseFile:async(label,scope,selector)=>{sourceReads++;return label==='AI_Database_1'&&sourceRows.get(selector.id)?.scope===scope?sourceRows.get(selector.id):null;}};
+ const env={TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider',BOT_CHAT_PASSWORD:'fake-pass',TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/hook',TELEGRAM_WEBHOOK_SECRET:'fake_webhook'};
+ app=await startApplication(env,{
+ businessFactory:async options=>(business=await createBusiness({...options,storageFactory:async()=>storage})),
+ telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},sendMessage:async()=>({message_id:1}),editMessageText:async()=>{}}),
+ aiFactory:()=>({streamChat:async r=>{request=r;return{content:'Source result received.'};}}),serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
+ });
+ const update=text=>handler.handleUpdate({message:{...message(1),message_id:1,text}});
+ try{
+ await update('/login fake-pass');await business.savedFiles.save(message(1),{filename:'sales.csv',buffer:Buffer.from('Sales,100'),files:[]});
+ await update('read sales.csv from database 1');assert.equal(sourceReads,1);assert.match(request.workspaceFiles[0].content,/Sales,100/);assert.match(request.messages.at(-1).content,/AI_Database_1/);
+ await update('read sales.csv from database 2');assert.equal(sourceReads,2);assert.equal(request.workspaceFiles.length,0);assert.match(request.messages.at(-1).content,/No successful read is confirmed/);
+ const rejected=await request.executeTool({name:'load_database_file',args:{database:1,filename:'sales.csv'}});assert.equal(rejected.ok,false);assert.equal(sourceReads,2);
+ await update('find sales in database 1 and tell me the total');assert.equal(sourceReads,3);assert.match(request.workspaceFiles[0].content,/Sales,100/);
+ await business.savedFiles.save(message(1),{filename:'report.pdf',buffer:salesPdf(),files:[]});await update('read report.pdf from database 1');assert.equal(sourceReads,4);assert.match(request.workspaceFiles[0].content,/Sale total 25/);
+ await update('hello');const unrequested=await request.executeTool({name:'load_database_file',args:{database:1,filename:'sales.csv'}});assert.equal(unrequested.ok,false);assert.equal(sourceReads,4);
+ }finally{await app.shutdown();}
 });
