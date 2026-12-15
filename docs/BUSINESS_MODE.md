@@ -228,8 +228,13 @@ in order; if all fail, recent changes remain temporary. Revision conflicts stop 
 writes. Recovery to an earlier tier happens on a later changed-state save, not busy polling.
 `/storage` reports mode/configured/unverified tiers without credentials.
 
-PostgreSQL needs permission to create/use public.nish_checkpoints. Connections are
-short-lived, with at most one connection per scoped query and5s connection/query/server-statement timeouts. Each query closes its pool rather than retaining sockets for every configured target. TLS certificate verification is default; explicit URL `sslmode=disable`
+PostgreSQL automatically creates owned `public.files` and `public.ai_memory` tables,
+with transactional migration from legacy `public.nish_checkpoints` tenant rows.
+Unowned pre-existing tables are rejected, not overwritten. See
+[setup and migration safety](TELEGRAM_DATABASE_FILES.md#automatic-setup-and-upgrade-safety).
+Connections are short-lived, with one connection per transaction and5s
+connection/query/server-statement timeouts. Each operation closes its pool rather than
+retaining sockets for every configured target. TLS certificate verification is default; explicit URL `sslmode=disable`
 opts out (trusted private networks only). URL certificate flags are not supported.
 Other database engines, secondary-path env names and unrelated existing database
 schemas are not imported. No live database compatibility/load test was performed.
