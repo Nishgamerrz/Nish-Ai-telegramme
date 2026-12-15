@@ -16,10 +16,12 @@
     "start:api": "node src/apiIndex.js"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "htmlparser2": "^12.0.0",
     "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0",
     "yauzl": "^3.4.0"
   }
 }

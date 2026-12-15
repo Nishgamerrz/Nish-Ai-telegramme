@@ -148,7 +148,7 @@ export function createTelegramClient({
   }
 
   async function sendDocument(chatId, filename, contentBuffer, caption = "", { signal, mediaType = "application/octet-stream" } = {}) {
-    if (!Buffer.isBuffer(contentBuffer) || contentBuffer.length > 900000 || !/^[A-Za-z0-9_. -]{1,120}$/.test(filename)) {
+    if (!Buffer.isBuffer(contentBuffer) || contentBuffer.length > 2 * 1024 * 1024 || !/^[A-Za-z0-9_. -]{1,120}$/.test(filename)) {
       throw new TelegramApiError("sendDocument", 400, "Invalid or oversized output file");
     }
     const controller = new AbortController();
@@ -186,7 +186,7 @@ export function createTelegramClient({
     }
   }
 
-  async function downloadFile(fileId, maxBytes = 256 * 1024, { signal } = {}) {
+  async function downloadFile(fileId, maxBytes = 2 * 1024 * 1024, { signal } = {}) {
     const chunks = [];
     try {
       const info = await callApi("getFile", { file_id: fileId }, { signal });

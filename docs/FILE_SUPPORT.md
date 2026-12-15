@@ -18,8 +18,8 @@ tiers are inspected on startup to find the latest revision. Use one writer/repli
 Do not remove a database URL without migrating the newest state. If a configured store
 cannot be verified at startup, existing durable data is isolated rather than overwritten.
 
-Accepted uploads have a hard256KiB cap, including audio/video originals. Saved-file
-budgets:20 files and1MiB encoded+extracted bytes per user/chat;64 files and4MiB globally.
+Accepted uploads have a hard2MiB cap, including audio/video originals. Saved-file
+budgets:20 files and4MiB encoded+extracted bytes per user/chat;64 files and4MiB globally.
 The whole checkpoint still caps at8MiB, shared with business state. Hitting a quota does
 not magically create capacity in Neon. Uploads report save failures or temporary mode;
 no age expiry is applied to saved files. Original bytes can contain sensitive content:
@@ -62,7 +62,7 @@ Telegram/provider copies and operator backups are not guaranteed securely erased
 | zip | Bounded selected text entries only; nested/binary files are not interpreted. |
 | tar, tgz, tar.gz | Bounded regular text entries only. Links/devices/extended metadata unsupported. |
 | gz | One bounded text payload with a supported underlying filename, e.g. `notes.txt.gz`. |
-| jpg, jpeg, png, webp, gif, tif, tiff | Configured vision model required; actual decoder format checked, <=4M pixels; animation/multiple pages rejected. Interpretation can be wrong. |
+| jpg, jpeg, png, webp, gif, tif, tiff | Configured vision model preferred; local English OCR fallback when absent/failed; actual decoder format checked, <=12M pixels; animation/multiple pages rejected. Interpretation can be wrong. |
 | doc, pages, wps, ppt, key, mobi | Original storage/download only; no extractor. |
 | xls, xlsm, xlsb, numbers | Original storage/download only; no legacy/macro-enabled spreadsheet extractor. |
 | db, sqlite, sqlite3, mdb, accdb, parquet, avro | Original storage/download only; databases are not opened or queried. |
@@ -82,3 +82,27 @@ Archive extraction runs in a worker with a5second deadline,96MiB old-generation 
 encryption, symlinks, embedded executable `.bin`, XML entities/DOCTYPE and oversized
 archives are rejected. Worker/native memory is additional to Node; provision and test
 your actual Suga memory budget. No live Neon/Suga/OCR/transcription test was performed.
+
+## Image/upload recovery update
+
+JPG/PNG/WebP/single-frame GIF/TIFF now try configured vision first, then bundled local
+English OCR without a provider key or runtime language download. OCR handles readable
+text, **not general scene/chart/handwriting understanding**, and can be wrong. Empty,
+corrupt, animated/multipage or oversized images still fail honestly. OCR runs single-flight
+in a worker with25s deadline and128MiB V8 budget, preprocessing<=1600px. WASM/native
+memory is additional;256MiB deployments can still be insufficient. No low-CPU/zero-crash
+promise. Scanned PDFs still need a separately implemented OCR/rendering pipeline.
+
+Upload/download cap and default are2MiB. **Change an existing Suga
+`UPLOAD_MAX_BYTES=262144` to `2097152`, or remove that override**, then redeploy.
+Explicit lower limits are respected. Large text inputs keep a20k-character extracted
+preview; original bytes remain downloadable if storage quotas permit. Total file quotas
+are not an unlimited archive:4MiB encoded+extracted bytes/user and globally, still sharing
+an8MiB checkpoint. An original2MiB binary expands to about2.67MiB base64 in storage.
+Reuploading a previously stored unreadable original can now upgrade its extracted text
+without creating a duplicate. Old originals are not automatically OCRed at startup.
+
+Final replies omit transient tool status lines; a tool left at “running” by upstream
+will no longer be printed as still running after the final response. Upstream generated
+files must still satisfy artifact validation/delivery limits. No upstream API/tool server
+or website repository was changed.
