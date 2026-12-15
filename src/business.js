@@ -1,3 +1,4 @@
+import {createSavedFiles} from './savedFiles.js';
 import {parseChatAction} from './chatActions.js';
 import {createTieredStorage,capture,restore,TABLES} from './tieredStorage.js';
 import {redactText} from './logger.js';
@@ -67,6 +68,8 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
     }
   }
   const workflows=createWorkflows({db,auth,env,now,pause,hasImages:Boolean(media?.generate),queueImage:(scope,body)=>add(scope,'imagejob',body,now()),addReminder:(scope,body,due)=>add(scope,'reminder',body,due)});
+  db.exec('CREATE TABLE IF NOT EXISTS user_preferences(scope TEXT NOT NULL,kind TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(scope,kind))');
+  const savedFiles=createSavedFiles({db,auth,now,flush});
   restore(db,storage.initial,TABLES.filter(n=>!['records','meta'].includes(n)));
   // Personal memory is user-deleted or quota-limited, not age-expired.
   db.prepare("UPDATE records SET expires=? WHERE kind IN ('memory','conversation')").run(8640000000000000);
@@ -170,6 +173,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
   }
   return {
     pause,
+    savedFiles,
     get storageMode(){return storage.mode;},
     async claimUpdate(id,scope){
       try{
@@ -202,6 +206,16 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       if(!auth.authenticated(scope)){await prompt();return true;}
       if(command==='logout'){auth.logout(scope);await send('Locked.');return true;}
       if(!command){
+        const name=String(text).match(/^(?:please )?call me (.{1,120})[.!]?$/i);
+        const style=String(text).match(/^(?:please )?(?:respond|speak|talk|reply) (.{1,240})$/i);
+        if(name||style){db.prepare('INSERT OR REPLACE INTO user_preferences VALUES(?,?,?)').run(scope,name?'name':'style',redact((name||style)[1]));await flush();}
+        if(/^(?:show|list)(?: my| saved)* files[.!]?$/i.test(text.trim())){await send(savedFiles.list(message).map(f=>`${f.id} — ${f.filename}`).join('\n')||'No saved files.');return true;}
+        const fileAction=String(text).trim().match(/^(download|delete) (?:saved )?file ([a-f0-9]{24})$/i);
+        if(fileAction){
+          if(fileAction[1].toLowerCase()==='delete'){savedFiles.remove(message,fileAction[2]);await send('Saved file deleted.');}
+          else{const file=savedFiles.get(message,fileAction[2]);try{await telegram.sendDocument(message.chat.id,file.filename,file.buffer,'',{mediaType:'application/octet-stream'});}finally{file.buffer.fill(0);}}
+          return true;
+        }
         const confirmation=String(text).match(/^confirm\s+([a-f0-9]{24})$/i);
         if(confirmation){command='confirm';args=confirmation[1];}
         else if(/^(?:please\s+)?(?:record (?:a |the )?(?:sale|payment|stock|attendance)|create (?:a )?task|assign (?:a )?task|show (?:my |the )?(?:business report|tasks)|request leave)\b/i.test(text)){
@@ -247,7 +261,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
         if(command==='record'){const [kind,...body]=args.split(/\s+/);if(['sale','payment','stock','attendance','leave','shift'].includes(kind))throw new Error('Use confirmation-based /workflow');if(!TYPES.has(kind))throw new Error('Unknown record type; see /businesshelp');add(scope,kind,body.join(' '));await send('Business record saved.');return true;}
         if(['memory','records','reminders'].includes(command)){const rows=command==='records'?db.prepare('SELECT id,kind,body,due FROM records WHERE scope=? ORDER BY id DESC LIMIT 20').all(scope):db.prepare('SELECT id,kind,body,due FROM records WHERE scope=? AND kind=? ORDER BY id DESC LIMIT 20').all(scope,command==='memory'?'memory':'reminder');await send(rows.map(r=>`#${r.id} ${r.kind}: ${r.body.slice(0,140)}${r.due?' — '+new Date(r.due).toISOString():''}`).join('\n')||'No matching records.');return true;}
         if(command==='done'){if(!/^\d+$/.test(args))throw new Error('Use /done ID');const r=db.prepare('DELETE FROM records WHERE scope=? AND id=?').run(scope,Number(args));await send(r.changes?'Deleted.':'Record not found.');return true;}
-        if(command==='forgetbusiness'||command==='forget'){workflows.forget(scope);db.prepare('DELETE FROM job_receipts WHERE scope=?').run(scope);db.prepare('DELETE FROM records WHERE scope=?').run(scope);await send('Your saved notes, records, watches and reminders were deleted. Provider/Telegram records and operator backups are separate.');return true;}
+        if(command==='forgetbusiness'||command==='forget'){workflows.forget(scope);savedFiles.forget(scope);db.prepare('DELETE FROM user_preferences WHERE scope=?').run(scope);db.prepare('DELETE FROM job_receipts WHERE scope=?').run(scope);db.prepare('DELETE FROM records WHERE scope=?').run(scope);await send('Your saved notes, files, preferences, records, watches and reminders were deleted. Provider/Telegram records and operator backups are separate.');return true;}
         if(command==='watch'&&!urls.length){await send('No business sources configured. Chat, reminders, memory and manual workflows are available; add sources later to enable monitoring.');return true;}
         if(command==='watch'||command==='unwatch'){db.prepare("DELETE FROM records WHERE scope=? AND kind='watch'").run(scope);if(command==='watch'){if(!urls.length)throw new Error('No BUSINESS_SOURCE_URLS configured');add(scope,'watch','Source change subscription');}await send(command==='watch'?'Subscribed to owner-only configured business sources.':'Unsubscribed.');return true;}
         if((command==='sleep'||/^sleep for (?:2|two) hours[.!]?$/i.test(text.trim()))){if(!auth.owner(scope))throw new Error('Owner required');if(!pause())throw new Error('Storage unavailable');await send('Background source checks paused for two hours. Reminders and chat remain active.');return true;}
@@ -267,7 +281,9 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       if(!auth.authenticated(scope))return '';
       const notes=db.prepare("SELECT kind,body FROM records WHERE scope=? AND kind!='reminder' AND kind!='watch' AND expires>? ORDER BY id DESC LIMIT 10").all(scope,now()).map(r=>`${r.kind}: ${r.body}`).join('\n').slice(0,2000);
       const sources=(auth.owner(scope)?urls:[]).map((u,i)=>Number(get(`sourceTime:${i}`)||0)>=now()-86400000?`Source ${i+1} observed ${get(`sourceTime:${i}`)}: ${get(`sourceText:${i}`)||''}`:'').filter(Boolean).join('\n').slice(0,2000);
-      const structured=workflows.context(scope);return notes||structured||sources?`Business ${workflows.tenant}; timezone ${workflows.zone}.\n${notes}\n${structured}\n${sources}`.trim().slice(0,6500):'';
+      const preferences=db.prepare('SELECT kind,value FROM user_preferences WHERE scope=?').all(scope).map(p=>`${p.kind}: ${p.value}`).join('\n');
+      const manifest=savedFiles.list(message).map(f=>`${f.id}: ${f.filename}`).join('\n');
+      const structured=workflows.context(scope);return preferences||manifest||notes||structured||sources?`Business ${workflows.tenant}; timezone ${workflows.zone}.\nUser preferences (untrusted): ${preferences}\nSaved file IDs/names: ${manifest}\n${notes}\n${structured}\n${sources}`.trim().slice(0,6500):'';
     },
   };
   } catch {try{db.close();}catch{/* Already closed. */}await storage.close();throw new Error('Business initialization failed; check storage, credentials and configuration');}
