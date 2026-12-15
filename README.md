@@ -312,3 +312,14 @@ are checked before supported content enters the workspace. Vercel's env is not c
 to Suga automatically. See [TELEGRAM_DATABASE_FILES](docs/TELEGRAM_DATABASE_FILES.md)
 for exact configuration, source format, startup-authority and compatibility limits.
 No web/API/file-manager routes or shared API/Web password changes were added here.
+
+
+### Database images and spreadsheet cells
+
+`describe photo.jpg from database 1` now reads the original image again, rather than
+reusing stale OCR. Real visual descriptions need a configured vision service; otherwise
+English OCR attempts visible text. `read sales.xlsx from database 1` refreshes cell
+extraction too. XLSM stored cells are now supported with macro binaries ignored; ODS
+preserves sheet/row/cell positions and summarizes repeated values. Formulas are never
+run, and missing cached results are labeled. See FILE_SUPPORT.md for the exact tested
+formats—this is not universal support for every file extension.

@@ -55,16 +55,17 @@ Telegram/provider copies and operator backups are not guaranteed securely erased
 | eml, mbox, ics, vcf | Raw UTF-8 text only; MIME attachments/base64, charsets and calendar recurrence are not interpreted. |
 | pdf | Existing bounded text extraction, <=20pages/20k characters. No OCR of scanned PDFs or encrypted PDFs. |
 | docx | Main document text; no images, comments, headers or layout guarantees. |
-| xlsx | Worksheet cell references, shared strings and stored values. No formula recalculation, chart/layout understanding or macros. |
+| xlsx, xlsm | Worksheet cell references, shared/inline strings, booleans and stored values. Missing formula caches are labeled, not calculated. XLSM macro binaries are ignored, never executed. No chart/layout or Excel number/date-format interpretation. |
 | pptx | Slide XML text, no images/notes/layout understanding. |
-| odt, ods, odp | `content.xml` text only; spreadsheet structure/repeated-cell semantics and layout are not reconstructed. |
+| odt, odp | `content.xml` text only; layout is not reconstructed. |
+| ods | Named sheets, row/cell positions, visible/stored values; repeated rows/cells are summarized without expanding them. No formulas evaluated or styling/layout reconstruction. |
 | epub | Bounded XML/XHTML text; no DRM handling, illustrations or reading-order guarantee. |
 | zip | Bounded selected text entries only; nested/binary files are not interpreted. |
 | tar, tgz, tar.gz | Bounded regular text entries only. Links/devices/extended metadata unsupported. |
 | gz | One bounded text payload with a supported underlying filename, e.g. `notes.txt.gz`. |
 | jpg, jpeg, png, webp, gif, tif, tiff | Configured vision model preferred; local English OCR fallback when absent/failed; actual decoder format checked, <=12M pixels; animation/multiple pages rejected. Interpretation can be wrong. |
 | doc, pages, wps, ppt, key, mobi | Original storage/download only; no extractor. |
-| xls, xlsm, xlsb, numbers | Original storage/download only; no legacy/macro-enabled spreadsheet extractor. |
+| xls, xlsb, numbers | Original storage/download only; no legacy/macro-enabled spreadsheet extractor. |
 | db, sqlite, sqlite3, mdb, accdb, parquet, avro | Original storage/download only; databases are not opened or queried. |
 | msg, pst, ost | Original storage/download only; no Outlook container extractor. |
 | bmp, heic, heif | Original storage/download only; no validated image path. |
@@ -79,7 +80,7 @@ lossless extraction, OCR accuracy or unlimited permanent recall is made.
 
 Archive extraction runs in a worker with a5second deadline,96MiB old-generation budget,
 64entry and1MiB expanded limits, with<=20k extracted characters. Path traversal,
-encryption, symlinks, embedded executable `.bin`, XML entities/DOCTYPE and oversized
+encryption, symlinks, embedded executable `.bin` (except ignored XLSM binary entries), XML entities/DOCTYPE and oversized
 archives are rejected. Worker/native memory is additional to Node; provision and test
 your actual Suga memory budget. No live Neon/Suga/OCR/transcription test was performed.
 
@@ -126,3 +127,20 @@ caller's chat and reports success only after Telegram accepts actual document by
 Do not claim delivery from bold text, a file link, tool status or a missing artifact.
 Tool errors must not be converted into invented public download URLs. Test ordinary
 chat and direct API handoffs; other clients must implement their own delivery behavior.
+
+## Fresh database image/spreadsheet reads
+
+Explicitly selected database images are interpreted again from their integrity-checked
+original bytes instead of blindly reusing stored OCR/description text. Configured
+vision is needed for scenes/objects; otherwise local English OCR attempts visible text.
+Selected XLSX/XLSM/ODS originals are also re-extracted with the current parser, so older
+flattened cached text does not hide the improved cell/row information. Reads do not
+silently rewrite source snapshots. Other supported formats may reuse existing extracted
+text, with raw-only files extracted on demand. Limits, ownership and selected-source
+checks remain unchanged.
+
+Additional raw UTF-8 formats: `.srt`, `.vtt`, `.tex`, `.rst`, `.properties`, `.cfg`,
+`.ipynb`, `.fodt`, `.fods`, `.fodp`. These are inert source text, not notebook execution,
+subtitle rendering or a promise of formatted flat-ODF conversion. No format is made
+readable merely by renaming its extension. Proprietary/legacy/encrypted formats listed
+as original-only above remain unsupported for AI interpretation.

@@ -1,5 +1,5 @@
 import {fileButtons} from './fileButtons.js';
-import {extractUserUpload} from './userUpload.js';
+import {extractUserUpload,shouldRefreshExtraction} from './userUpload.js';
 import {savedWorkspaceName} from './savedFiles.js';
 import { rasterizeArtifact } from './richFiles.js';
 import { createWorkspaces } from "./workspace.js";
@@ -232,7 +232,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 if(!requestedDatabase||!args||String(args.database).replace(/^AI_Database_/i,'')!==requestedDatabase)throw new Error('User must explicitly select this database');
                 file=await business.loadDatabaseFile(message,args);
                 let files=file.files,summary='Loaded previously extracted text; it may be partial.';
-                if(!files.length){const extracted=await extractUserUpload({filename:file.filename,buffer:file.buffer,media,signal:turnController.signal});files=extracted.files;summary=extracted.summaryNote;}
+                if(shouldRefreshExtraction(file.filename)||!files.length){const extracted=await extractUserUpload({filename:file.filename,buffer:file.buffer,media,signal:turnController.signal});files=extracted.files;summary=extracted.summaryNote;}
                 if(turnController.signal.aborted)throw new Error('Cancelled');
                 const names=[];for(const text of files){const filename=savedWorkspaceName(file.id,redact(text.filename));workspaces.put(key,filename,redact(text.content));names.push(filename);}
                 return {ok:true,content:JSON.stringify({database:file.database,filename:file.filename,sha256:file.sha256,workspaceFiles:names,summary,text:files.map(f=>redact(f.content)).join('\n').slice(0,4500)})};

@@ -6,7 +6,7 @@ export async function parseRichUpload({filename,buffer}){
   if(buffer.length>MAX_TELEGRAM_FILE_BYTES)throw new Error('File too large');
   const extension=filename?.split('.').at(-1).toLowerCase();
   const compressed=['gz','tgz','tar'].includes(extension);
-  const container=['xlsx','pptx','odt','ods','odp','epub','zip'].includes(extension);
+  const container=['xlsx','xlsm','pptx','odt','ods','odp','epub','zip'].includes(extension);
   const office=filename?.toLowerCase().endsWith('.docx');
   if(!compressed&&!container&&!office&&!filename?.toLowerCase().endsWith('.pdf'))return parseUploadedFileBuffer({filename,buffer});
   if(office&&buffer.subarray(0,4).toString('hex')!=='504b0304')throw new Error('Invalid DOCX');

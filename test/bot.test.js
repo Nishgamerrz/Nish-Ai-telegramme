@@ -96,3 +96,21 @@ it('bounds global chat admission across users without saving rejected context',a
   const update=id=>bot.handleUpdate({message:{message_id:1,from:{id},chat:{id,type:'private'},text:'hi'}});
   await update(1);await update(2);assert.equal(calls,1);assert.match(sent.at(-1),/wait a minute/);bot.close();
 });
+it('selected database image is reinterpreted from original pixels instead of stale cached OCR',async()=>{
+ const {default:sharp}=await import('sharp');const image=await sharp({create:{width:20,height:20,channels:3,background:'red'}}).png().toBuffer();let visionCalls=0,request;
+ const bot=createBotHandler({config:{streamEditIntervalMs:400},rateLimiter:createUserRateLimiter({maxPerMinute:20}),concurrencyLimiter:createConcurrencyLimiter({maxConcurrent:1}),
+ business:{handle:async()=>false,databases:['AI_Database_1'],getRequest:()=>null,saveRequest:async()=>{},saveTurn:async()=>{},context:()=>'',savedFiles:{list:()=>[],load:()=>[]},loadDatabaseFile:async()=>({id:'a'.repeat(24),database:'AI_Database_1',filename:'photo.png',buffer:Buffer.from(image),files:[{filename:'old.txt',content:'STALE BAD OCR'}]})},
+ media:{vision:async buffer=>{assert.ok(buffer.equals(image));visionCalls++;return 'A red square, freshly described from pixels.';}},
+ telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async()=>{}},aiClient:{streamChat:async r=>{request=r;return{content:'A red square.'};}},
+ });
+ try{await bot.handleUpdate({message:{message_id:1,from:{id:1},chat:{id:1,type:'private'},text:'describe photo.png from database 1'}});assert.equal(visionCalls,1);assert.match(request.workspaceFiles[0].content,/red square/);assert.doesNotMatch(request.workspaceFiles[0].content,/STALE BAD OCR/);}finally{bot.close();}
+});
+it('selected database spreadsheet refreshes old flattened extraction using stored original cells',async()=>{
+ const {zip}=await import('./zipFixture.js');let request;
+ const bytes=zip([['[Content_Types].xml','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'],['xl/worksheets/sheet1.xml','<worksheet><c r="A1" t="inlineStr"><is><t>Revenue</t></is></c><c r="B1"><v>250</v></c></worksheet>']]);
+ const bot=createBotHandler({config:{streamEditIntervalMs:400},rateLimiter:createUserRateLimiter({maxPerMinute:20}),concurrencyLimiter:createConcurrencyLimiter({maxConcurrent:1}),
+ business:{handle:async()=>false,databases:['AI_Database_1'],getRequest:()=>null,saveRequest:async()=>{},saveTurn:async()=>{},context:()=>'',savedFiles:{list:()=>[],load:()=>[]},loadDatabaseFile:async()=>({id:'a'.repeat(24),database:'AI_Database_1',filename:'sales.xlsx',buffer:Buffer.from(bytes),files:[{filename:'old.txt',content:'OLD FLAT EXTRACTION'}]})},
+ telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async()=>{}},aiClient:{streamChat:async r=>{request=r;return{content:'Revenue is 250.'};}},
+ });
+ try{await bot.handleUpdate({message:{message_id:1,from:{id:1},chat:{id:1,type:'private'},text:'read sales.xlsx from database 1'}});assert.match(request.workspaceFiles[0].content,/A1: Revenue/);assert.match(request.workspaceFiles[0].content,/B1: 250/);assert.doesNotMatch(request.workspaceFiles[0].content,/OLD FLAT/);}finally{bot.close();}
+});
