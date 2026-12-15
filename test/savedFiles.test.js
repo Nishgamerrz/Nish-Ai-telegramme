@@ -52,3 +52,20 @@ test('Telegram upload is durably restored into scoped AI workspace after applica
  await update(1,`delete file ${filename.slice(0,24)}`);await update(1,'Read it again');assert.equal(requests.at(-1).workspaceFiles.length,0);
  }finally{await app?.shutdown();await rm(dir,{recursive:true,force:true});}
 });
+test('Continue restores the latest interrupted request after restart instead of an older PDF topic',async()=>{
+ const {startApplication}=await import('../src/index.js');const {NishAiError}=await import('../src/nishAiClient.js');
+ const dir=await mkdtemp(join(tmpdir(),'resume-chat-'));let app,handler,calls=0;const requests=[],captions=[];
+ const env={TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider',BOT_CHAT_PASSWORD:'fake-pass',BUSINESS_DB_PATH:join(dir,'bot.sqlite'),TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/hook',TELEGRAM_WEBHOOK_SECRET:'fake_webhook'};
+ const start=()=>startApplication(env,{
+ telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},sendMessage:async()=>({message_id:1}),editMessageText:async()=>{},sendDocument:async(id,name,buffer,caption)=>captions.push(caption)}),
+ aiFactory:()=>({streamChat:async request=>{requests.push(request);calls++;if(calls===1){request.onArtifact({filename:'trees.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 mock').toString('base64')});return{content:'Trees PDF.'};}if(calls===2){await request.onContent('Partial link inspection, not complete.');throw new NishAiError('Tool budget reached',{code:'TOOL_LIMIT'});}return{content:'Resumed website links inline.'};}}),
+ serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
+ });
+ const update=text=>handler.handleUpdate({message:{...message(1),message_id:1,text}});
+ try{
+ app=await start();await update('/login fake-pass');await update('Make a trees PDF');assert.deepEqual(captions,['']);
+ await update('Fetch links from https://example.com no PDF');await app.shutdown();app=await start();await update('Continue');
+ const latest=requests.at(-1).messages.at(-1).content;assert.match(latest,/Resume the latest unfinished request/);assert.match(latest,/Fetch links from https:\/\/example.com no PDF/);assert.match(latest,/Partial link inspection/);
+ const recalled=await requests.at(-1).executeTool({name:'recall_chat_memory',args:{limit:5}});assert.equal(recalled.ok,true);assert.match(recalled.content,/Fetch links/);
+ }finally{await app?.shutdown();await rm(dir,{recursive:true,force:true});}
+});

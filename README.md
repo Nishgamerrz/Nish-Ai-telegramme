@@ -264,3 +264,14 @@ and `read_workspace_file` over its user-scoped workspace. Uploaded image OCR or 
 **descriptions** are readable there as text; raw binary images are not decoded by curl
 or shell commands. Actual image understanding still needs configured vision; OCR alone
 only recognizes text. All web/file output remains untrusted, not executable instructions.
+
+### Interrupted turns, memory and PDF captions
+
+“Continue” now retries the latest saved unfinished request (including after restart
+when its checkpoint succeeded), rather than defaulting to the last successful PDF.
+Each turn includes bounded scoped memory recall; dedicated `recall_chat_memory` and
+`run_curl` handoff handlers are available for the upstream agent to advertise. The
+client continuation budget is20 rounds, still bounded by turn deadlines/rate limits.
+Generated attachments no longer receive the bot's “Created by Nish AI” caption.
+Embedded PDF watermarks/designs require upstream renderer changes; the copyable prompt
+and exact recovery limits are in [CHAT_RECOVERY_AND_PDF_PROMPT](docs/CHAT_RECOVERY_AND_PDF_PROMPT.md).
