@@ -2,7 +2,7 @@ export const MAX_TELEGRAM_FILE_BYTES = 256 * 1024;
 export const MAX_WORKSPACE_FILES = 20;
 export const MAX_WORKSPACE_TOTAL_CHARS = 24_000;
 export const MAX_SINGLE_FILE_CHARS = 20_000;
-const TEXT = new Set('svg txt md markdown json csv tsv log js mjs cjs ts tsx jsx py rb go rs java kt c h cpp hpp cs php html htm css scss sql sh lua luau xml yaml yml toml ini conf r swift dart'.split(' '));
+const TEXT = new Set('svg txt md markdown json jsonl csv tsv log rtf xhtml env ics vcf eml mbox bat ps1 js mjs cjs ts tsx jsx py rb go rs java kt c h cpp hpp cs php html htm css scss sql sh lua luau xml yaml yml toml ini conf r swift dart'.split(' '));
 export function getExtension(name) { return String(name).split('.').at(-1).toLowerCase(); }
 export function sanitizeWorkspacePath(name, fallback = 'file.txt') {
   return String(name || fallback).replaceAll('\\','/').split('/').at(-1).replace(/[^A-Za-z0-9_. -]/g,'_').replace(/^\.+/,'').slice(0,120) || fallback;

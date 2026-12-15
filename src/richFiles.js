@@ -4,18 +4,21 @@ import { parseUploadedFileBuffer, MAX_TELEGRAM_FILE_BYTES, sanitizeWorkspacePath
 
 export async function parseRichUpload({filename,buffer}){
   if(buffer.length>MAX_TELEGRAM_FILE_BYTES)throw new Error('File too large');
+  const extension=filename?.split('.').at(-1).toLowerCase();
+  const compressed=['gz','tgz','tar'].includes(extension);
+  const container=['xlsx','pptx','odt','ods','odp','epub','zip'].includes(extension);
   const office=filename?.toLowerCase().endsWith('.docx');
-  if(!office&&!filename?.toLowerCase().endsWith('.pdf'))return parseUploadedFileBuffer({filename,buffer});
+  if(!compressed&&!container&&!office&&!filename?.toLowerCase().endsWith('.pdf'))return parseUploadedFileBuffer({filename,buffer});
   if(office&&buffer.subarray(0,4).toString('hex')!=='504b0304')throw new Error('Invalid DOCX');
-  if(!office&&buffer.subarray(0,5).toString()!=='%PDF-')throw new Error('Invalid PDF');
+  if(!compressed&&!container&&!office&&buffer.subarray(0,5).toString()!=='%PDF-')throw new Error('Invalid PDF');
   const text=await withMediaBudget(()=>new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL(office?'./officeWorker.js':'./pdfWorker.js',import.meta.url),{workerData:buffer,stdout:true,stderr:true,resourceLimits:{maxOldGenerationSizeMb:96,stackSizeMb:4}});
+    const worker=new Worker(new URL(compressed?'./compressedWorker.js':container?'./containerWorker.js':office?'./officeWorker.js':'./pdfWorker.js',import.meta.url),{workerData:compressed?{buffer,filename}:container?{buffer,extension}:buffer,stdout:true,stderr:true,resourceLimits:{maxOldGenerationSizeMb:96,stackSizeMb:4}});
     worker.stdout.resume();worker.stderr.resume();
     const timer=setTimeout(()=>finish(null),5000);let settled=false;
-    function finish(value){if(settled)return;settled=true;clearTimeout(timer);void worker.terminate();if(value)resolve(value);else reject(new Error('PDF could not be extracted'));}
+    function finish(value){if(settled)return;settled=true;clearTimeout(timer);void worker.terminate();if(value)resolve(value);else reject(new Error('Document could not be extracted within supported limits'));}
     worker.once('message',m=>finish(m.text));worker.once('error',()=>finish(null));worker.once('exit',()=>finish(null));
   }));
-  return {files:[{filename:sanitizeWorkspacePath(filename)+'.txt',content:text}],summaryNote:office?'Read DOCX main document text only; embedded images and layout are not interpreted.':'Read bounded PDF text (up to 20 pages); images/scans, layout and charts are not interpreted.'};
+  return {files:[{filename:sanitizeWorkspacePath(filename)+'.txt',content:text}],summaryNote:compressed?'Read bounded inert text from compressed content; no execution or nested archive processing.':container?'Read bounded container text/cell values only; no execution, formulas, embedded media or layout interpretation.':office?'Read DOCX main document text only; embedded images and layout are not interpreted.':'Read bounded PDF text (up to 20 pages); images/scans, layout and charts are not interpreted.'};
 }
 export async function rasterizeArtifact(file){
   if(file.mediaType!=='image/svg+xml')return file;

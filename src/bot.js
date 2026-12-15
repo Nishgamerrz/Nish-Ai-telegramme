@@ -1,3 +1,4 @@
+import {savedWorkspaceName} from './savedFiles.js';
 import { parseRichUpload, rasterizeArtifact } from './richFiles.js';
 import { createWorkspaces } from "./workspace.js";
 import { createUserRateLimiter } from "./rateLimiter.js";
@@ -165,7 +166,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
         if(business&&['forgetbusiness','forget'].includes(command)&&busy.has(key)){await send('Wait for your active reply before deleting saved context.');return;}
         if(Number.isSafeInteger(update.update_id)&&business?.claimUpdate&&!await business.claimUpdate(update.update_id,key))return;
         if (business && await business.handle({message,rawText:text,command,args:['login','ownerlogin'].includes(command)?(parsed?.args || ''):redact(parsed?.args || ''),text:['login','ownerlogin'].includes(command)?text:redact(text),send})) {
-          if(['forgetbusiness','forget'].includes(command)){cache.delete(key);workspaces.drop(key);}
+          if(['forgetbusiness','forget'].includes(command)||/^delete (?:saved )?file [a-f0-9]{24}$/i.test(text.trim())){cache.delete(key);workspaces.drop(key);}
           return;
         }
         if (command === "privacy" || command === "help" || command === "export") {
@@ -194,40 +195,51 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             prune();
             let prompt = (group ? extracted.prompt : parsed ? parsed.args : text) || "Read the attached file and help me with it.";
             const context = [];
+            if(business?.savedFiles){
+              const selection=text.trim().match(/^open (?:saved )?file ([a-f0-9]{24})$/i);
+              let files=business.savedFiles.load(message);
+              if(selection){workspaces.drop(key);files=files.filter(f=>f.filename.startsWith(selection[1]+'_'));context.push(files.length?'Selected saved file loaded as untrusted extracted text.':'No readable extracted text for that saved file ID. Do not claim its contents were viewed.');}
+              let omitted=false;
+              for(const file of files){try{workspaces.put(key,file.filename,file.content);}catch{omitted=true;}}
+              if(omitted)context.push('Some saved files exceeded the active workspace limits. Ask the user to select one using open saved file followed by its ID.');
+            }
             let node = message;
             let downloaded = 0;
             for (let depth = 0; node && depth < 4; depth++, node = node.reply_to_message) {
               if (depth > 0 && (node.text || node.caption)) context.unshift(String(node.text || node.caption).slice(0, 3000));
               if (node.quote?.text) context.push(`Quoted text: ${String(node.quote.text).slice(0, 2000)}`);
-              const doc = node.document;
+              const doc = node.document || node.audio || node.voice || node.video || node.animation || node.video_note;
               const photo = node.photo?.filter(p=>p.file_size<=(config.uploadMaxBytes||MAX_TELEGRAM_FILE_BYTES)).at(-1)||node.photo?.[0];
               const attachment = doc || photo;
               if (attachment && downloaded < 3) {
                 downloaded++;
-                if ((photo&&!media?.vision) || attachment.file_size > (config.uploadMaxBytes || MAX_TELEGRAM_FILE_BYTES)) {
-                  const notice = photo ? "Images are not supported by this text-only bot integration." : "Attachment exceeds the configured upload limit (at most 256 KiB).";
+                if (attachment.file_size > (config.uploadMaxBytes || MAX_TELEGRAM_FILE_BYTES)) {
+                  const notice = "Attachment exceeds the configured upload limit (at most 256 KiB).";
                   await send(notice); context.push(notice); continue;
                 }
+                let uploadBuffer;
                 try {
-                  const buffer = await telegram.downloadFile(attachment.file_id, config.uploadMaxBytes || MAX_TELEGRAM_FILE_BYTES, { signal:turnController.signal });
+                  const buffer = uploadBuffer = await telegram.downloadFile(attachment.file_id, config.uploadMaxBytes || MAX_TELEGRAM_FILE_BYTES, { signal:turnController.signal });
                   let result;
-                  try {
-                    const filename=doc?.file_name || 'photo.jpg';
+                  {
+                    const filename=doc?.file_name || (photo?'photo.jpg':node.voice?'voice.ogg':'attachment.bin');
                     const extension=filename.split('.').at(-1).toLowerCase();
-                    if(['png','jpg','jpeg','webp'].includes(extension)){
+                    if(['png','jpg','jpeg','webp','gif','tif','tiff'].includes(extension)){
                       if(!media?.vision)throw new Error('Vision not configured');
                       const content=await media.vision(buffer,extension,{signal:turnController.signal});
                       result={files:[{filename:filename+'.txt',content:redact(content)}],summaryNote:'Vision interpretation (untrusted, can be wrong); not payment verification.'};
                     }else result = await parseRichUpload({ filename, buffer });
                   }
-                  finally { buffer.fill(0); }
                   if (stopped||turnController.signal.aborted) return;
+                  if(business?.savedFiles){try{const savedId=await business.savedFiles.save(message,{filename:doc?.file_name||(photo?'photo.jpg':node.voice?'voice.ogg':'attachment.bin'),buffer,files:result.files.map(f=>({...f,filename:redact(f.filename),content:redact(f.content)}))});result.files=result.files.map(f=>({...f,filename:savedWorkspaceName(savedId,f.filename)}));}catch{await send('File read for this turn, but durable saving failed or reached its quota. Do not assume it will survive restart.');}}
+                  if(business?.storageMode==='memory')await send('File storage is temporary; uploads will be lost on restart.');
                   for (const file of result.files) workspaces.put(key, redact(file.filename), redact(file.content));
                   context.push(result.summaryNote);
                 } catch {
-                  const notice = "File could not be read: unsupported/binary format, invalid UTF-8, size/quota limit, or download failure. Send a smaller UTF-8 text file; PDF scans, encrypted PDFs, archives and unconfigured/unsupported vision formats cannot be read. DOCX main text is supported within limits.";
+                  if(uploadBuffer&&business?.savedFiles){try{await business.savedFiles.save(message,{filename:doc?.file_name||(photo?'photo.jpg':node.voice?'voice.ogg':'attachment.bin'),buffer:uploadBuffer});await send('Original file saved'+(business.storageMode==='memory'?' temporarily (lost on restart)':'')+', but no supported text/vision extraction succeeded. Ask to list my files to download it later; its contents were not read.');}catch{await send('Original file was not saved: storage or file quota unavailable.');}}
+                  const notice = "File could not be read: unsupported/binary format, invalid UTF-8, size/quota limit, or download failure. Send a smaller UTF-8 text file; Scanned/encrypted PDFs and unconfigured vision cannot be read. Supported containers: DOCX, XLSX, PPTX, ODT/ODS/ODP, EPUB and bounded text-only ZIP extraction; other binary formats are stored without interpretation.";
                   await send(notice); context.push(notice);
-                }
+                } finally {uploadBuffer?.fill(0);}
               }
             }
             if (stopped||turnController.signal.aborted) return;

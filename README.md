@@ -201,3 +201,18 @@ confirmation remain mandatory for sensitive mutations; reply `confirm TOKEN` wit
 a slash. This does not enable unrestricted autonomous payments, external messaging,
 or model-selected background jobs. Without the optional planner, no structured action
 is claimed. No website content can authorize a saved action.
+
+### Saved files and personal preferences
+
+Authenticated private uploads now keep original bytes and supported extracted text
+across restart when a durable checkpoint succeeds. Explicit “call me …” and
+“reply in …” preferences are scoped to the sender and saved too. Try `list my files`,
+`open saved file FILE_ID`, `download file FILE_ID`, or `delete file FILE_ID`.
+`/forget` removes personal saved files/preferences as well as personal notes.
+
+See **[the complete file support matrix](docs/FILE_SUPPORT.md)** for actual formats,
+quotas and storage schema. New bounded extraction includes XLSX, PPTX, ODF, EPUB,
+text ZIP/TAR/GZIP; existing PDF/DOCX and configured vision remain supported. Many
+legacy/proprietary formats and audio/video are **stored originals only, not AI-readable**.
+This section supersedes earlier blanket statements that uploads are RAM-only or that
+all archives/office spreadsheets are unsupported. The stateless API remains stateless.

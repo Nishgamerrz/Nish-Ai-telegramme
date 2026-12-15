@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {chmodSync,statfsSync} from 'node:fs';
 import {dirname,isAbsolute} from 'node:path';
 const MAX=8*1024*1024;
-export const TABLES=['records','meta','members','auth_sessions','login_attempts','password_prompts','job_receipts','received_updates','workflow_items','confirmations','business_schedules'];
+export const TABLES=['records','meta','members','auth_sessions','login_attempts','password_prompts','job_receipts','received_updates','workflow_items','confirmations','business_schedules','saved_files','user_preferences'];
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const hash=s=>createHash('sha256').update(s).digest('hex');
 export function databaseUrls(env){

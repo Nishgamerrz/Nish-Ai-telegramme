@@ -20,7 +20,7 @@ export function createMediaProviders({env,registry,fetchImpl=fetch,onCooldown}={
   vision:env.VISION_MODEL?async(buffer,extension,{signal}={})=>withMediaBudget(async()=>{
    const {default:sharp}=await import('sharp');sharp.cache(false);sharp.concurrency(1);
    if(buffer.length>262144)throw new Error('Image input limit');
-   const expected={png:'png',jpg:'jpeg',jpeg:'jpeg',webp:'webp'}[extension?.toLowerCase()];if(!expected)throw new Error('Unsupported image format');
+   const expected={png:'png',jpg:'jpeg',jpeg:'jpeg',webp:'webp',gif:'gif',tif:'tiff',tiff:'tiff'}[extension?.toLowerCase()];if(!expected)throw new Error('Unsupported image format');
    const metadata=await sharp(buffer,{limitInputPixels:4000000}).metadata();if(metadata.format!==expected||metadata.pages>1)throw new Error('Image content/extension mismatch or animation');
    const png=await sharp(buffer,{limitInputPixels:4000000}).rotate().resize({width:1024,height:1024,fit:'inside',withoutEnlargement:true}).png().timeout({seconds:4}).toBuffer();
    try{

@@ -47,7 +47,7 @@ for (const file of files) {
     const source = readFileSync(file, "utf8");
     for (const rule of FORBIDDEN_PATTERNS) {
       // Explicit user opt-in replaced RAM-only policy for business mode; fixture cleans its temp DB.
-      if (rel === "test/business.test.js" && rule.reason.startsWith("Only opt-in")) continue;
+      if (["test/business.test.js","test/savedFiles.test.js"].includes(rel) && rule.reason.startsWith("Only opt-in")) continue;
       if (rule.regex.test(source)) {
         errors.push(`Policy violation in ${rel}: ${rule.reason}`);
       }
