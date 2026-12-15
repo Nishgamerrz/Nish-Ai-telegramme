@@ -10,8 +10,8 @@ export function createSavedFiles({db,auth,now,flush}){
    const scope=scopeOf(message);if(!Buffer.isBuffer(buffer)||buffer.length>MAX_TELEGRAM_FILE_BYTES)throw new Error('Upload limit');
    const id=createHash('sha256').update(buffer).digest('hex').slice(0,24);
    const existing=db.prepare('SELECT bytes,extracted FROM saved_files WHERE scope=? AND id=?').get(scope,id);
-   if(existing&&(existing.extracted!=='[]'||!files.length)){await flush();return id;}
    const extracted=JSON.stringify(files.map(f=>({filename:sanitizeWorkspacePath(f.filename),content:String(f.content)})));
+   if(existing&&(!files.length||existing.extracted===extracted)){await flush();return id;}
    if(Buffer.byteLength(extracted)>90000||files.length>8)throw new Error('Extraction quota');
    const raw=buffer.toString('base64'),bytes=Buffer.byteLength(raw)+Buffer.byteLength(extracted);
    const own=db.prepare('SELECT count(*) n,coalesce(sum(bytes),0) bytes FROM saved_files WHERE scope=?').get(scope);

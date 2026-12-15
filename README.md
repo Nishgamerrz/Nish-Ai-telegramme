@@ -226,3 +226,12 @@ Upload cap/default is **2 MiB**; replace an old Suga `UPLOAD_MAX_BYTES=262144` w
 `2097152` (or remove it) and redeploy. Existing smaller overrides are honored.
 Reupload an old unreadable original to attach newly extracted text. See
 [FILE_SUPPORT](docs/FILE_SUPPORT.md) for OCR, pixel, memory and storage limits.
+
+### Real visual descriptions (not only OCR)
+
+Configure `GEMINI_API_KEY` or `GROQ_API_KEY` on the **bot service** to use its real
+vision path, subject to provider/account availability and quotas. Normal Nish chat
+receives the image description in its workspace. No OpenAI key is required for these
+two vision integrations. Free usage is not guaranteed. See
+[VISION_SETUP](docs/VISION_SETUP.md) for models, fallback/privacy behavior, the optional
+upstream bridge contract, generation limitations and the prompt for your other agent.
