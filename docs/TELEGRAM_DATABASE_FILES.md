@@ -82,7 +82,7 @@ no per-target background polling or keepalive is added.
 
 ## File interpretation and remaining work
 
-Existing extracted text is loaded; supported raw-only originals are extracted on demand
+Existing extracted text is loaded for most formats. Images and XLSX/XLSM/ODS are freshly interpreted from original bytes, even if older cached text exists. Supported raw-only originals are extracted on demand
 through the same PDF/DOCX/container/text/OCR/vision path used for Telegram attachments.
 PDF text extraction is bounded; scanned/encrypted PDFs, legacy/proprietary formats and
 unsupported binaries do not become readable just because they are in a database.
