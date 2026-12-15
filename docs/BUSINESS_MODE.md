@@ -42,7 +42,7 @@ environment (locally, use `node --env-file=.env src/apiIndex.js`).
 | `NISH_CLIENT_API_TOKEN` | Optional bot-route API; required for API-only entrypoint | Independent trusted-backend credential; **secret** |
 | `NISH_API_RESUME_SECRET` | Optional stable cross-restart resume key; otherwise process random | Independent server-only signing/encryption secret; **secret** |
 | `VIRTUAL_CLI_API_TOKEN` | Optional internal capability override; otherwise random | Operator; **secret**, no public CLI route |
-| `VIRTUAL_CLI_CURL_HOSTS` | Optional approved public DNS names, comma-separated | Owner; not credentials; blank disables CLI fetch |
+| `VIRTUAL_CLI_CURL_HOSTS` | Optional restriction to public DNS names, comma-separated | Owner; not credentials; blank allows any public HTTPS hostname |
 | `MAX_CONCURRENT_CHATS` | 1, range 1–2 | Operator; not secret |
 | `USER_RATE_LIMIT_PER_MINUTE` | 10, range 1–120 | Operator; not secret |
 | `GLOBAL_RATE_LIMIT_PER_MINUTE` | 30, range 1–60 | Operator; not secret |

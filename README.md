@@ -235,3 +235,32 @@ receives the image description in its workspace. No OpenAI key is required for t
 two vision integrations. Free usage is not guaranteed. See
 [VISION_SETUP](docs/VISION_SETUP.md) for models, fallback/privacy behavior, the optional
 upstream bridge contract, generation limitations and the prompt for your other agent.
+
+### AI virtual CLI and public curl
+
+The Telegram-scoped virtual CLI can run read-only curl-compatible commands:
+
+```
+curl https://example.com/data
+curl -sS --fail https://example.com/data
+curl -X GET --url https://example.com/data
+```
+
+**No approved-hostname setup is required.** Blank/unset `VIRTUAL_CLI_CURL_HOSTS` now
+allows any public HTTPS hostname. Remove a pre-existing hostname list to use this
+behavior; an explicitly configured list still restricts access. This change is scoped
+to Telegram CLI requests, not every HTTP consumer or the client-owned stateless API.
+
+The CLI is an isolated tool, not host shell execution or a real curl subprocess.
+Private/local/reserved IPs, mixed/private DNS responses, IP-literal URLs, cloud metadata,
+redirects, credentials, query strings, custom ports, request headers/bodies, POST/PUT/
+DELETE, file uploads/downloads, output paths, pipes and chaining remain blocked.
+DNS is validated and pinned; timeout4s, response<=32KiB text/JSON, tool output<=7k.
+Read-only HTTP is not a transactional business API integration. No PetPooja credentials
+or consequential external actions are enabled by this feature.
+
+The AI can use `ls`, `cat FILE`, `head FILE`, `tail FILE`, `grep "text" FILE`, `wc FILE`
+and `read_workspace_file` over its user-scoped workspace. Uploaded image OCR or vision
+**descriptions** are readable there as text; raw binary images are not decoded by curl
+or shell commands. Actual image understanding still needs configured vision; OCR alone
+only recognizes text. All web/file output remains untrusted, not executable instructions.

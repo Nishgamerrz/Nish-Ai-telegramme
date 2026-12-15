@@ -61,7 +61,7 @@ confirmation. No unverified free-generation endpoint or fabricated tool was adde
 Provider and account charges remain your responsibility.
 
 Existing business actions, saved notes/files, reminders, restricted workspace reads and
-allowlisted public GET are available with their existing authorization boundaries. There
+restricted public HTTPS GET (optional hostname restriction) is available with their existing authorization boundaries. There
 are not100 new tools. PetPooja integrations, authenticated arbitrary HTTP/curl and payment
 mutations are not implemented: they require documented endpoints, credentials, tenant
 mapping and action-specific confirmation. The virtual CLI is not a host shell. Never
