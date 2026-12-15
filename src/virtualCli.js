@@ -70,6 +70,9 @@ export function createVirtualCli({ sessions, workspaces, hosts = new Set(), http
             if (words[0] !== 'grep' || words.length !== 2) throw new Error('Unsupported query arguments');
             words.splice(1,0,String(args.query));
           }
+        } else if(call.name==='run_curl'){
+          if(Object.keys(args).some(k=>k!=='url')||typeof args.url!=='string')throw new Error('Expected URL only');
+          words=['curl',args.url];
         } else if (call.name === 'read_workspace_file') {
           if (Object.keys(args).some(k => !['path','startLine','endLine'].includes(k))) throw new Error('Invalid read arguments');
           const start = args.startLine ?? 1, end = args.endLine ?? start + 99;
@@ -107,6 +110,7 @@ export function createVirtualCli({ sessions, workspaces, hosts = new Set(), http
           const decoded=decodeURIComponent(raw);if(secrets.some(secret=>secret&&(raw.includes(secret)||decoded.includes(secret))))throw new Error('Credentials cannot be sent');
           text = await Promise.race([httpGet(raw, { hosts, allowPublicHosts:hosts.size===0, signal:controller.signal }),
             new Promise((r,j) => { controller.signal.addEventListener('abort', () => j(new Error('Command timed out')), { once:true }); })]);
+          try{workspaces.put(key,'http/last-response.txt',redact(text));text='HTTP response saved in http/last-response.txt for scoped paginated reads (response capped at 32 KiB).\n'+text;}catch{text='HTTP response could not be retained: workspace quota reached.\n'+text;}
         } else throw new Error('Unsupported command or arguments');
         if (controller.signal.aborted) throw new Error('Command timed out');
         return { ok:true,content:output(redact(text)) };

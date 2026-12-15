@@ -158,3 +158,16 @@ it('public-host HTTP opt-in pins public DNS but blocks private DNS and metadata 
  for(const address of ['127.0.0.1','10.0.0.1','169.254.169.254','168.63.129.16','::1'])await assert.rejects(()=>restrictedGet('https://any-public.example/data',{allowPublicHosts:true,resolve:async()=>[{address}]}));
  await assert.rejects(()=>restrictedGet('https://any-public.example/data',{resolve:async()=>[{address:'8.8.8.8'}]})); // Other consumers remain deny-by-default.
 });
+it('dedicated run_curl executes a public GET without accepting model-supplied identities',async()=>{
+ const sessions=createSessions({token:'fake',allowedIds:new Set(['1'])}),id=sessions.open('fake','1','10');let requests=0;
+ const cli=createVirtualCli({sessions,workspaces:createWorkspaces(),httpGet:async()=>{requests++;return 'public page';}});
+ try{
+ assert.equal((await cli.execute(id,{name:'run_curl',args:{url:'https://example.com'}})).ok,true);
+ assert.equal((await cli.execute(id,{name:'run_curl',args:{url:'https://example.com',userId:'2'}})).ok,false);assert.equal(requests,1);
+ }finally{cli.close();}
+});
+it('retains longer curl responses for scoped paginated workspace reads instead of losing text after preview',async()=>{
+ const sessions=createSessions({token:'fake',allowedIds:new Set(['1','2'])}),id=sessions.open('fake','1','10'),other=sessions.open('fake','2','10');
+ const workspaces=createWorkspaces(),cli=createVirtualCli({sessions,workspaces,httpGet:async()=>('line\n'.repeat(2000)+'LAST LINK')});
+ try{const result=await cli.execute(id,{name:'run_curl',args:{url:'https://example.com'}});assert.equal(result.ok,true);assert.match(result.content,/http\/last-response.txt/);assert.match(workspaces.files('10:1')[0].content,/LAST LINK/);assert.equal((await cli.execute(other,{name:'read_workspace_file',args:{path:'http/last-response.txt'}})).ok,false);}finally{cli.close();}
+});
