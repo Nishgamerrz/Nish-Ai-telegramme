@@ -1,3 +1,4 @@
+import {isIP} from 'node:net';
 import { safePath } from './workspace.js';
 import { restrictedGet } from './safeHttp.js';
 import { createUserRateLimiter } from './rateLimiter.js';
@@ -15,6 +16,23 @@ export function tokenize(command) {
   if (started) tokens.push(token);
   if (!tokens.length || tokens.length > 8) throw new Error('Invalid command');
   return tokens;
+}
+// Parse a small curl-compatible GET grammar; never pass input to a shell or curl binary.
+export function parseCurlArguments(params){
+ let url=null,methodSeen=false;
+ for(let i=0;i<params.length;i++){
+  const token=params[i];
+  if(['--silent','--show-error','--fail'].includes(token)||/^-[sSf]+$/.test(token))continue;
+  if(token==='-X'||token==='--request'){
+   if(methodSeen||params[++i]!=='GET')throw new Error('Only GET supported');methodSeen=true;continue;
+  }
+  if(token==='--url'){
+   if(url||!params[i+1]||params[i+1].startsWith('-'))throw new Error('One URL required');url=params[++i];continue;
+  }
+  if(token.startsWith('-')||url)throw new Error('Unsupported curl option or multiple URLs');url=token;
+ }
+ if(!url)throw new Error('URL required');
+ return url;
 }
 const output = text => {
   let value = Buffer.from(String(text)).subarray(0, 7000).toString('utf8');
@@ -64,7 +82,7 @@ export function createVirtualCli({ sessions, workspaces, hosts = new Set(), http
           words = ['ls', ...(args.path ? [safePath(args.path)] : [])];
         } else throw new Error('Unsupported tool in Telegram');
         const [cmd,...params] = words;
-        if (params.some(p => p.startsWith("-"))) throw new Error("Unsupported option");
+        if (cmd!=='curl'&&params.some(p => p.startsWith("-"))) throw new Error("Unsupported option");
         const files = workspaces.files(key);
         const read = name => {
           const file = files.find(f => f.filename === safePath(name));
@@ -72,7 +90,7 @@ export function createVirtualCli({ sessions, workspaces, hosts = new Set(), http
           return file.content;
         };
         let text;
-        if (cmd === 'help' && !params.length) text = 'RAM workspace only: help, pwd, ls [directory], cat/read file, head/tail file, grep literal file, wc file, curl URL. No scripts, installs, pipes or shell expansion. curl uses a configured hostname allowlist, no query strings or redirects.';
+        if (cmd === 'help' && !params.length) text = 'RAM workspace only: help, pwd, ls [directory], cat/read file, head/tail file, grep literal file, wc file, curl [-sS] [-f] [-X GET] [--url] URL. No scripts, installs, pipes or shell expansion. curl reads public HTTPS hosts by default; an optional operator hostname list restricts it. No query strings, credentials, redirects or private/local addresses. Image OCR/vision text is read with the same workspace commands.';
         else if (cmd === 'pwd' && !params.length) text = '/workspace';
         else if (cmd === 'ls' && params.length <= 1) {
           const prefix = params.length ? safePath(params[0]) + '/' : '';
@@ -83,8 +101,11 @@ export function createVirtualCli({ sessions, workspaces, hosts = new Set(), http
             : cmd === 'wc' ? `${data.split('\n').length} lines ${data.trim().split(/\s+/).filter(Boolean).length} words ${Buffer.byteLength(data)} bytes` : data;
         } else if (cmd === 'grep' && params.length === 2 && !params[0].startsWith('-') && params[0].length <= 240) {
           text = read(params[1]).split('\n').map((line,i) => line.includes(params[0]) ? `${i+1}:${line}` : '').filter(Boolean).slice(0,100).join('\n');
-        } else if (cmd === 'curl' && params.length === 1) {
-          text = await Promise.race([httpGet(params[0], { hosts, signal:controller.signal }),
+        } else if (cmd === 'curl' && params.length >= 1) {
+          const raw=parseCurlArguments(params),url=new URL(raw);
+          if(url.protocol!=='https:'||(hosts.size>0&&!hosts.has(url.hostname))||isIP(url.hostname)||/^(?:localhost)$|(?:^|\.)(?:localhost|local|internal)$/.test(url.hostname)||url.username||url.password||url.search||url.hash||url.port)throw new Error('Public HTTPS URL required');
+          const decoded=decodeURIComponent(raw);if(secrets.some(secret=>secret&&(raw.includes(secret)||decoded.includes(secret))))throw new Error('Credentials cannot be sent');
+          text = await Promise.race([httpGet(raw, { hosts, allowPublicHosts:hosts.size===0, signal:controller.signal }),
             new Promise((r,j) => { controller.signal.addEventListener('abort', () => j(new Error('Command timed out')), { once:true }); })]);
         } else throw new Error('Unsupported command or arguments');
         if (controller.signal.aborted) throw new Error('Command timed out');
