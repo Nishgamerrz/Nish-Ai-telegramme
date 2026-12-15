@@ -58,45 +58,8 @@ function localTier(path,DatabaseSync){
   async close(){db.close();},
  };
 }
-export async function postgresTier(url,index,PoolType){
- const Pool=PoolType||(await import('pg')).Pool;const parsed=new URL(url);const tls=parsed.searchParams.get('sslmode')!=='disable';parsed.searchParams.delete('sslmode');parsed.searchParams.delete('sslcert');parsed.searchParams.delete('sslkey');parsed.searchParams.delete('sslrootcert');
- const options={connectionString:parsed.toString(),ssl:tls?{rejectUnauthorized:true}:false,max:1,connectionTimeoutMillis:5000,query_timeout:5000,statement_timeout:5000,idleTimeoutMillis:1000,allowExitOnIdle:true};
- // Discover any configured target count without holding one socket pool per database.
- const pool={async query(...args){const connection=new Pool(options);connection.on('error',()=>{});try{return await connection.query(...args);}finally{await connection.end();}},async end(){}};
- return {name:`database-${index+1}`,
-  async read(tenant){
-   const exists=await pool.query("SELECT to_regclass('public.nish_checkpoints') AS name");if(!exists.rows[0].name)return null;
-   const size=await pool.query('SELECT revision,octet_length(body::text) AS bytes FROM public.nish_checkpoints WHERE tenant=$1',[tenant]);if(!size.rows.length)return null;if(Number(size.rows[0].bytes)>MAX)throw new Error('Snapshot limit');
-   const result=await pool.query('SELECT revision,body FROM public.nish_checkpoints WHERE tenant=$1',[tenant]);return {revision:Number(result.rows[0].revision),state:result.rows[0].body};
-  },
-  async searchFiles(tenant,scope,query,ids){
-   const exists=await pool.query("SELECT to_regclass('public.nish_checkpoints') AS name");if(!exists.rows[0].name)return [];
-   const tokens=query.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0,8)||[];if(!tokens.length)return [];
-   const result=await pool.query(`SELECT file->>'id' AS id,file->>'filename' AS filename
-    FROM public.nish_checkpoints c CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(c.body->'tables'->'saved_files')='array' THEN c.body->'tables'->'saved_files' ELSE '[]'::jsonb END) AS file
-    WHERE c.tenant=$1 AND c.body->>'version'='3' AND file->>'scope'=$2 AND file->>'id'=ANY($4::text[])
-    AND NOT EXISTS(SELECT 1 FROM unnest($3::text[]) AS term WHERE strpos(lower(coalesce(file->>'filename','')||' '||coalesce(file->>'extracted','')),term)=0)
-    LIMIT 10`,[tenant,scope,tokens,ids]);return result.rows;
-  },
-  async readFile(tenant,scope,selector){
-   const exists=await pool.query("SELECT to_regclass('public.nish_checkpoints') AS name");if(!exists.rows[0].name)return null;
-   const result=await pool.query(`SELECT file->>'id' AS id,file->>'filename' AS filename,file->>'raw' AS raw,file->>'extracted' AS extracted
-    FROM public.nish_checkpoints c CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(c.body->'tables'->'saved_files')='array' THEN c.body->'tables'->'saved_files' ELSE '[]'::jsonb END) AS file
-    WHERE c.tenant=$1 AND c.body->>'version'='3' AND file->>'scope'=$2
-    AND (($3::text IS NOT NULL AND file->>'id'=$3) OR ($3::text IS NULL AND lower(file->>'filename')=lower($4)))
-    AND octet_length(file->>'raw')<=2796204 AND octet_length(file->>'extracted')<=90000 LIMIT 2`,[tenant,scope,selector.id||null,selector.filename||null]);
-   if(result.rows.length>1)throw new Error('Ambiguous database filename');return result.rows[0]||null;
-  },
-  async write(tenant,revision,state){
-   const body=JSON.stringify(state);if(Buffer.byteLength(body)>MAX)throw new Error('Snapshot limit');
-   await pool.query('CREATE TABLE IF NOT EXISTS public.nish_checkpoints(tenant TEXT PRIMARY KEY,revision BIGINT NOT NULL,body JSONB NOT NULL CHECK(octet_length(body::text)<=8388608))');
-   const result=await pool.query('INSERT INTO public.nish_checkpoints VALUES($1,$2,$3::jsonb) ON CONFLICT(tenant) DO UPDATE SET revision=EXCLUDED.revision,body=EXCLUDED.body WHERE nish_checkpoints.revision<EXCLUDED.revision RETURNING revision',[tenant,revision,body]);
-   if(!result.rowCount)throw Object.assign(new Error('Storage revision conflict'),{code:'STORAGE_CONFLICT'});
-  },
-  async erase(tenant){const exists=await pool.query("SELECT to_regclass('public.nish_checkpoints') AS name");if(exists.rows[0].name)await pool.query('DELETE FROM public.nish_checkpoints WHERE tenant=$1',[tenant]);},
-  async close(){await pool.end();},
- };
-}
+export {postgresTier} from './postgresStorage.js';
+import {postgresTier} from './postgresStorage.js';
 // Whole bounded business-state checkpoints, not unrelated per-user shards. Single writer/replica only.
 export async function createTieredStorage({env,DatabaseSync,tiers:injected}){
  const tenant=env.BUSINESS_ID||'default',tiers=[],unavailable=[];

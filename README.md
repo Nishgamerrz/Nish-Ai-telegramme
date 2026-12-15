@@ -306,7 +306,9 @@ Configure `AI_DATABASE_URL_1`, `AI_DATABASE_URL_2`, etc. as Sensitive variables 
 has no small target-count cap; query/turn/storage limits still apply. Existing
 `DATABASE_URL` is slot1 and must match `AI_DATABASE_URL_1` if both are set.
 
-Only this bot's checkpoint schema and currently owned saved files are readable; no
+PostgreSQL auto-creates `public.files` for uploads and `public.ai_memory` for other
+state, with transactional legacy-checkpoint migration and unowned-table protection.
+Only this bot's schema and currently owned saved files are readable; no
 arbitrary SQL/table browsing or silent other-database fallback. File bytes and ownership
 are checked before supported content enters the workspace. Vercel's env is not copied
 to Suga automatically. See [TELEGRAM_DATABASE_FILES](docs/TELEGRAM_DATABASE_FILES.md)

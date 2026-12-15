@@ -9,11 +9,11 @@ The existing storage checkpoint contains these tables alongside business state:
 **configured local SQLite → configured PostgreSQL URL(s) → labeled temporary memory**.
 One database is enough (`DATABASE_URL`); no second database is required.
 
-Tables are created automatically in the working SQLite database. PostgreSQL uses the
-existing automatically created `public.nish_checkpoints` table, whose JSONB snapshot
-contains the logical file/preference tables. This is **not a separate PostgreSQL blob
-table, unlimited object storage, per-user database or replication to every configured
-database**. Only the first writable tier receives a changed checkpoint; all configured
+Tables are created automatically in the working SQLite database. PostgreSQL stores
+original base64 bytes and extracted text in **`public.files`**, and the remaining
+version3 state (including notes, preferences, auth, reminders and receipts) in
+**`public.ai_memory`**. This is not unlimited object storage, a per-user database or
+replication to every configured database. Only the first writable tier receives a changed checkpoint; all configured
 tiers are inspected on startup to find the latest revision. Use one writer/replica.
 Do not remove a database URL without migrating the newest state. If a configured store
 cannot be verified at startup, existing durable data is isolated rather than overwritten.

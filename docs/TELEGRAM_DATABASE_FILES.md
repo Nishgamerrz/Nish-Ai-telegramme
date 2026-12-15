@@ -50,8 +50,10 @@ when explicitly requested. URLs/credentials never go into that preview.
 
 ## Actual storage contract and authority
 
-Supported source: this bot's version3 `public.nish_checkpoints` JSONB snapshots, whose
-`tables.saved_files` rows contain `scope,id,filename,raw,extracted,bytes,created`.
+Supported source: this bot's owned `public.files` table, with columns
+`tenant,scope,id,filename,raw,extracted,bytes,created,ordinal`. Remaining version3
+state is stored in `public.ai_memory(tenant,revision,body)`; files are not in its body.
+Legacy `public.nish_checkpoints` tenant rows migrate automatically and transactionally.
 `raw` is original base64 bytes, `extracted` is a JSON string of text workspace files.
 Tenant is the configured BUSINESS_ID/default. This is NOT an importer for arbitrary
 sales SQL tables, a separate web app's unrelated file schema or any database on Vercel.
@@ -65,7 +67,7 @@ hash-prefix ID, and the full hash is returned as metadata. No raw binary is sent
 text to the model. Other apps must implement explicit identity/schema compatibility;
 sharing a password or database URL is not sufficient authorization.
 
-Reads/searches are fixed, parameterized SELECTs filtering tenant and scope plus current
+File reads/searches are fixed, parameterized SELECTs filtering tenant and scope plus current
 owned IDs. Metadata/preview limits are applied; source failures return honest errors.
 The bot does not silently substitute local workspace files or a different database.
 A file stored only locally will not be found in database1: normal persistence remains
@@ -76,8 +78,8 @@ Configured tiers are still inspected at startup to establish the latest checkpoi
 If any cannot be verified, protected temporary mode remains in effect; explicit source
 reads are blocked when authority is uncertain. Removing/reordering configuration is not
 a migration. More configured databases mean longer startup/recovery and more provider
-connection costs. PostgreSQL query pools are created only on query use and closed after
-each query; short connection/query/server timeouts remain. Storage saves are serialized;
+connection costs. PostgreSQL query pools are created only on operation use and closed after
+each transaction (including setup/migration); short connection/query/server timeouts remain. Storage saves are serialized;
 no per-target background polling or keepalive is added.
 
 ## File interpretation and remaining work
@@ -102,3 +104,27 @@ PDF progress rendering and embedded PDF branding/design were not changed or clai
 All database/provider tests use mocks and generated fixtures, including real PDF text
 extraction after selected-source loading. No production Suga/Neon/Vercel database, keys,
 webpage fetch, live deployment or unlimited-format support was verified.
+
+## Automatic setup and upgrade safety
+
+Back up storage before upgrading and use one writer/replica. Every configured PostgreSQL
+target is initialized during startup inspection, even when local storage wins. The role
+needs CREATE on public plus SELECT/INSERT/UPDATE/DELETE and COMMENT on its bot tables.
+Setup, legacy tenant migration and each operation run on one connection in a transaction,
+serialized by a transaction advisory lock. A failed migration rolls back, retaining the
+legacy row. Successful migration removes only that tenant's old checkpoint row; it does
+not drop the legacy table or touch another tenant. A legacy row plus a new ai_memory row
+for the same tenant is ambiguous and blocks operation rather than guessing a winner.
+
+New tables receive the ownership comment `nish-telegram-storage-v1`. Any existing table
+without that exact marker is rejected, even if its columns look similar. Do not add the
+marker to another app's tables to bypass this protection. Incompatible schemas or revoked
+permissions fail safely; startup uncertainty blocks durable overwrites. No other app's
+files are automatically imported. File replacement/deletion and memory revision updates
+commit atomically. At runtime revision conflicts stop fallback writes; ordinary failures
+retain the existing local→database→temporary ordering.
+
+Local persistence remains a SQLite `nish_checkpoints` snapshot containing logical
+`saved_files` and all other working tables; physical PostgreSQL separation does not
+change the local layout. No second Telegram bot, webhook, password, or web-manager route
+is added. No live PostgreSQL/provider/deployment verification is implied by local tests.
