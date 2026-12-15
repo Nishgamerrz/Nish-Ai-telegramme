@@ -16,6 +16,7 @@
     "start:api": "node src/apiIndex.js"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@tesseract.js-data/eng": "^1.0.0",
     "htmlparser2": "^12.0.0",
     "pdfjs-dist": "^6.5.438",
