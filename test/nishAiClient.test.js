@@ -277,3 +277,46 @@ describe("Nish AI API Client", () => {
     assert.equal(res.tools[0].status, "failed");
   });
 });
+
+describe('bounded initial gateway recovery',()=>{
+ const messages=[{role:'user',content:'Hi'}];
+ const client=fetchImpl=>createNishAiClient({apiUrl:'https://example.com/ai',apiToken:'test-placeholder',fetchImpl});
+ it('retries a transient 503 once using the identical payload and cancels the failed body',async()=>{
+  const bodies=[];let cancelled=0;
+  const ai=client(async(_url,init)=>{bodies.push(init.body);return bodies.length===1?new Response(new ReadableStream({cancel(){cancelled++;}}),{status:503}):sseResponse([{type:'content',delta:'Recovered'},{type:'done'}]);});
+  assert.equal((await ai.streamChat({messages})).content,'Recovered');assert.equal(bodies.length,2);assert.equal(bodies[0],bodies[1]);assert.equal(cancelled,1);
+ });
+ it('bounds sustained failures and preserves long Retry-After without an early retry',async()=>{
+  let calls=0;await assert.rejects(()=>client(async()=>{calls++;return new Response('private diagnostic',{status:503});}).streamChat({messages}),e=>e.code==='UPSTREAM_UNAVAILABLE'&&!e.message.includes('private diagnostic'));
+  assert.equal(calls,2);calls=0;
+  await assert.rejects(()=>client(async()=>{calls++;return new Response('',{status:503,headers:{'retry-after':'30'}});}).streamChat({messages}),e=>e.retryAfterSeconds===30&&e.userMessage.includes('30s'));
+  assert.equal(calls,1);
+ });
+ it('does not retry authentication, rate limits, or ambiguous network failures',async()=>{
+  for(const status of [401,403,429]){let calls=0;await assert.rejects(()=>client(async()=>{calls++;return new Response('',{status});}).streamChat({messages}));assert.equal(calls,1);}
+  let calls=0;await assert.rejects(()=>client(async()=>{calls++;throw new Error('network');}).streamChat({messages}),e=>e.code==='NETWORK_ERROR');assert.equal(calls,1);
+ });
+ it('does not replay a tool continuation or a failed partial stream',async()=>{
+  let calls=0,tools=0;
+  const ai=client(async()=>{
+   calls++;
+   if(calls>1)return new Response('',{status:503});
+   return sseResponse([{type:'handoff',continuation:[{role:'assistant',content:null,tool_calls:[{id:'call_1',type:'function',function:{name:'run_virtual_cli',arguments:'{}'}}]}],calls:[{id:1,callId:'call_1',name:'run_virtual_cli',args:{}}]}]);
+  });
+  await assert.rejects(()=>ai.streamChat({messages,executeTool:async()=>{tools++;return {ok:true,content:'done'};}}),e=>e.code==='UPSTREAM_UNAVAILABLE');
+  assert.equal(calls,2);assert.equal(tools,1);
+  calls=0;
+  await assert.rejects(()=>client(async()=>{calls++;return sseResponse([{type:'content',delta:'Partial'},{type:'error',code:'UPSTREAM_UNAVAILABLE'}]);}).streamChat({messages}));
+  assert.equal(calls,1);
+ });
+ it('keeps retry waiting inside the original first-byte deadline',async()=>{
+  let calls=0;
+  const ai=createNishAiClient({apiUrl:'https://example.com/ai',apiToken:'test-placeholder',firstByteTimeoutMs:30,fetchImpl:async()=>{calls++;return new Response('',{status:503});}});
+  await assert.rejects(()=>ai.streamChat({messages}),e=>e.code==='TIMEOUT');assert.equal(calls,1);
+ });
+ it('cancellation during retry delay prevents the second POST',async()=>{
+  const controller=new AbortController();let calls=0;
+  const ai=client(async()=>{calls++;setTimeout(()=>controller.abort(),20);return new Response('',{status:503});});
+  await assert.rejects(()=>ai.streamChat({messages,signal:controller.signal}));assert.equal(calls,1);
+ });
+});
