@@ -175,3 +175,29 @@ credentials/rate limits, add a full browser, or make private/redirected/oversize
 accessible. Check `/providers` and the configured upstream deployment when tools fail.
 
 Final Telegram replies replace the Thinking status with `Thought for N seconds` (or minutes/seconds). This is elapsed wall time, not hidden reasoning.
+
+### AI-first chat update
+
+Unlock now succeeds silently and stays valid until logout, revocation or a credential
+change (provided the session is checkpointed durably). Existing 12-hour sessions need
+one last login to receive the new non-expiring session. The unlock prompt is simply
+“Please unlock: enter the bot password.” No provider-key warning or business help is sent.
+Telegram's registered menu contains only general chat commands, not business or sleep
+commands. Legacy commands remain accepted for compatibility, but help is conversational.
+
+Direct messages such as “remind me after 20 seconds to check the oven” create real
+saved reminders without the model/CLI pretending to run a timer. Ambiguous multiple
+intervals ask for clarification, never guess units. A one-second lightweight reminder
+tick runs only while the service is awake; maintenance remains throttled to15seconds.
+“Remember that …” saves a note. Notes and captured chat snippets no longer age out;
+existing record-count and checkpoint caps still apply. Only bounded recent snippets
+are supplied to the model, not an unlimited searchable archive. At capacity, automatic
+chat capture stops; explicit note requests report a quota error. Delete saved data to
+make room. Temporary memory and provider/Telegram copies have the limitations above.
+
+Direct structured requests (e.g. “record a sale …” or “create a task …”) can invoke the
+optional configured action planner without `/agent`. Owner/employee checks and
+confirmation remain mandatory for sensitive mutations; reply `confirm TOKEN` without
+a slash. This does not enable unrestricted autonomous payments, external messaging,
+or model-selected background jobs. Without the optional planner, no structured action
+is claimed. No website content can authorize a saved action.

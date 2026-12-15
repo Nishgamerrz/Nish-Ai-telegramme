@@ -17,9 +17,9 @@ import { createTelegramClient } from "./telegramClient.js";
 const BOT_COMMANDS = [
   { command: "start", description: "Welcome and usage" },
   { command: "help", description: "Chat and file help" },
-  { command: "ask", description: "Ask Nish AI" },
   { command: "clear", description: "Clear temporary context" },
-  { command: "privacy", description: "Temporary context and privacy" },
+  { command: "cancel", description: "Cancel current reply" },
+  { command: "logout", description: "Lock this chat" },
 ];
 
 export async function startApplication(env = process.env, { telegramFactory = createTelegramClient, aiFactory = createNishAiClient, serverFactory = createAppServer, businessFactory = createBusiness } = {}) {

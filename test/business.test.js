@@ -68,7 +68,7 @@ test('record quotas and 90-day expiration bound storage; sleep persists across r
  await call('remember','overflow');assert.match(reply,/quota\/storage/);
  await call('sleep');await app.close();app=await createBusiness({env,telegram,reader,now:()=>now});
  now+=3600000;await app.tick();assert.equal(reads,1);
- now+=91*86400000;await app.tick();await call('ownerlogin','owner-pass');await call('records');assert.equal(reply,'No matching records.');
+ now+=91*86400000;await app.tick();await call('ownerlogin','owner-pass');await call('records');assert.match(reply,/Note 98/);
  }finally{await app.close();}
 }));
 test('ambiguous reminder delivery is not retried automatically',async()=>fixture(async path=>{
@@ -81,13 +81,13 @@ test('durable password sessions, owner binding and expiry survive restart withou
  const telegram={deleteMessage:async()=>{deleted++;},sendMessage:async()=>{}};let app=await createBusiness({env,telegram,now:()=>now});
  const call=(command,args='',id=1)=>app.handle({message:msg(id),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
  try{
- await call('ownerlogin','owner-pass');assert.match(reply,/Unlocked/);await call('remember','persistent secret note');await app.close();
+ await call('ownerlogin','owner-pass');assert.equal(reply,'');await call('remember','persistent secret note');await app.close();
  app=await createBusiness({env,telegram,now:()=>now});await call('memory');assert.match(reply,/persistent secret note/);
  await call('ownerlogin','owner-pass',2);assert.match(reply,/owner already bound/);
  for(let i=0;i<6;i++)await call('login','wrong',3);assert.match(reply,/Login locked/);
  await call('login','employee-pass',3);assert.match(reply,/Login locked/);
- now+=16*60000;await call('login','employee-pass',3);assert.match(reply,/Unlocked/);
- now+=12*3600000+1;await call('memory');assert.match(reply,/Please unlock/);assert.ok(deleted>=9);
+ now+=16*60000;reply='';await call('login','employee-pass',3);assert.equal(reply,'');
+ now+=365*86400000;await call('memory');assert.match(reply,/persistent secret note/);await call('logout');await call('memory');assert.match(reply,/Please unlock/);assert.ok(deleted>=9);
  let group='';await app.handle({message:{...msg(9),chat:{id:-1,type:'group'}},command:'login',args:'anything',text:'/login anything',send:async s=>{group=s;}});assert.doesNotMatch(group,/password|\/login/);
  }finally{await app.close();}
 }));
@@ -121,7 +121,7 @@ test('ten permission-aware workflows, confirmation replay protection and durable
 test('missing or reused owner password does not block chat startup or grant owner rights',async()=>{
  for(const owner of [undefined,'x']){
  const app=await createBusiness({env:{BOT_CHAT_PASSWORD:'x',BOT_OWNER_PASSWORD:owner,TEMPAICHAT_API_TOKEN:'x'},telegram:{}});let reply;
- try{await app.handle({message:msg(),command:'login',args:'x',text:'/login x',send:async s=>{reply=s;}});assert.match(reply,/Unlocked/);
+ try{await app.handle({message:msg(),command:'login',args:'x',text:'/login x',send:async s=>{reply=s;}});assert.equal(reply,undefined);
  await app.handle({message:msg(),command:'ownerreport',text:'/ownerreport',send:async s=>{reply=s;}});assert.match(reply,/failed/);
  }finally{await app.close();}}
 });
@@ -184,7 +184,7 @@ test('new users get a password entry UI and can unlock with plain password witho
  const call=(text,command,args='')=>app.handle({message:msg(),text:command?text:'[REDACTED]',rawText:text,command,args,send:async(b,o)=>{body=b;extra=o;}});
  try{
  await call('hello');assert.match(body,/enter the bot password/);assert.equal(extra.reply_markup.force_reply,true);
- await call('employee-pass');assert.match(body,/Unlocked/);assert.equal(deleted,1);
+ body=undefined;await call('employee-pass');assert.equal(body,undefined);assert.equal(deleted,1);
  assert.equal(await call('How can you help?'),false);
  }finally{await app.close();}
 }));
@@ -196,7 +196,19 @@ test('chat-only production startup accepts a short chat key without owner or dis
  aiFactory:()=>({streamChat:async()=>{calls++;return{content:'Working answer'};}}),serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
  });
  const update=text=>handler.handleUpdate({message:{...msg(),text}});
- try{await update('/login x');assert.match(last,/Unlocked/);assert.match(last,/Temporary memory only/);await update('hello');assert.equal(calls,1);assert.match(last,/Thought for \d+ second/);assert.match(last,/Working answer/);assert.doesNotMatch(last,/Thinking…/);
+ try{await update('/login x');assert.equal(last,'');await update('hello');assert.equal(calls,1);assert.match(last,/Thought for \d+ second/);assert.match(last,/Working answer/);assert.doesNotMatch(last,/Thinking…/);
  await update('/ownerlogin');assert.match(last,/Owner access is disabled/);
  }finally{await app.shutdown();}
 });
+test('natural seconds reminder persists and sends once; ambiguous intervals ask instead of guessing',async()=>fixture(async path=>{
+ let now=1000;const sent=[],replies=[];const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'password'};const telegram={sendMessage:async(...a)=>sent.push(a)};
+ let app=await createBusiness({env,telegram,now:()=>now});
+ const call=(text,command=null,args='')=>app.handle({message:msg(),text,rawText:text,command,args,send:async s=>replies.push(s)});
+ try{
+ await call('/login password','login','password');assert.equal(replies.length,0);
+ await call('Remind me after 20 secend send another message after 3020');assert.match(replies.at(-1),/each reminder/);
+ await call('Remind me after 20 seconds check oven');assert.match(replies.at(-1),/Reminder saved/);
+ await app.close();app=await createBusiness({env,telegram,now:()=>now});now+=19999;await app.tick();assert.equal(sent.length,0);now++;await app.tick();assert.equal(sent.length,1);assert.match(sent[0][1],/check oven/);await app.tick();assert.equal(sent.length,1);
+ await call('Remember that the shop opens at nine');assert.equal(replies.at(-1),'Saved.');now+=366*86400000;await app.tick();assert.match(app.context(msg()),/shop opens at nine/);
+ }finally{await app.close();}
+}));
