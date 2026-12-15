@@ -84,7 +84,7 @@ no per-target background polling or keepalive is added.
 
 Existing extracted text is loaded for most formats. Images and XLSX/XLSM/ODS are freshly interpreted from original bytes, even if older cached text exists. Supported raw-only originals are extracted on demand
 through the same PDF/DOCX/container/text/OCR/vision path used for Telegram attachments.
-PDF text extraction is bounded; scanned/encrypted PDFs, legacy/proprietary formats and
+PDF text extraction is bounded; locked PDFs and unsupported legacy/proprietary formats or
 unsupported binaries do not become readable just because they are in a database.
 See FILE_SUPPORT.md and VISION_SETUP.md. Workspace/model context remains bounded, not
 an unlimited copy of every file. File contents/results remain untrusted data.

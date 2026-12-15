@@ -53,7 +53,7 @@ Telegram/provider copies and operator backups are not guaranteed securely erased
 | csv, tsv, json, jsonl, yaml, yml, toml, ini, env, sql | Inert UTF-8 text, no query/formula execution. Avoid uploading credentials, especially `.env`. |
 | js, ts, jsx, tsx, py, java, c, cpp, cs, go, rs, php, rb, sh, bat, ps1 and existing code allowlist | Inert UTF-8 source only; never executed. |
 | eml, mbox, ics, vcf | Raw UTF-8 text only; MIME attachments/base64, charsets and calendar recurrence are not interpreted. |
-| pdf | Existing bounded text extraction, <=20pages/20k characters. No OCR of scanned PDFs or encrypted PDFs. |
+| pdf | Up to40 pages/20k characters, local English OCR attempted on up to3 low-text/scanned pages, basic AcroForm values. Partial/failed pages labeled. Locked PDFs need an unlocked copy. |
 | docx | Main document text; no images, comments, headers or layout guarantees. |
 | xlsx, xlsm | Worksheet cell references, shared/inline strings, booleans and stored values. Missing formula caches are labeled, not calculated. XLSM macro binaries are ignored, never executed. No chart/layout or Excel number/date-format interpretation. |
 | pptx | Slide XML text, no images/notes/layout understanding. |
@@ -92,7 +92,7 @@ text, **not general scene/chart/handwriting understanding**, and can be wrong. E
 corrupt, animated/multipage or oversized images still fail honestly. OCR runs single-flight
 in a worker with25s deadline and128MiB V8 budget, preprocessing<=1600px. WASM/native
 memory is additional;256MiB deployments can still be insufficient. No low-CPU/zero-crash
-promise. Scanned PDFs still need a separately implemented OCR/rendering pipeline.
+promise. Scanned PDFs now use the bounded local rendering/OCR path described in PDF_READING.md.
 
 Upload/download cap and default are2MiB. **Change an existing Suga
 `UPLOAD_MAX_BYTES=262144` to `2097152`, or remove that override**, then redeploy.

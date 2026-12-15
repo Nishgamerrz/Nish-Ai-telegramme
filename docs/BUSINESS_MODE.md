@@ -248,8 +248,10 @@ pages can remain allocated/reused; no secure-erasure promise for SSDs/backups/pr
 ## File and provider limits
 
 - Input upload256KiB; actual UTF-8 bytes checked for text/source/SVG-as-inert-text.
-- PDF: actual PDF signature, <=20 pages, <=20000 extracted chars,5s worker deadline,
-  96MiB V8-old-generation limit. Scanned/image-only/encrypted/damaged PDFs reject.
+- PDF: actual PDF signature, first40 pages, <=20000 extracted chars,45s worker deadline,
+  128MiB V8-old-generation budget plus native/WASM memory. Local English OCR attempted
+  on up to3 low-text/scanned pages. Partial output labeled; locked/corrupt/unreadable PDFs
+  can still fail. PDF/A/X/VT/UA content is attempted, not certified. See PDF_READING.md.
 - DOCX: ZIP signature, actual OOXML main-document content type and main XML text;
   <=64 entries, <=1MiB total declared/actual expanded selected content, <=20000chars,
   same worker deadline/memory limit. No DTD/entities, unsafe paths, encryption or

@@ -90,7 +90,7 @@ executor and must not be taken as proof that a payment/task was saved.
 - UTF-8 text/source, SVG-as-text, PDF text and DOCX main-body text have bounded parsers.
   PNG/JPEG/WebP understanding uses actual configured vision, not the file extension.
   Generated supported SVG artwork becomes PNG; optional confirmed OpenAI image jobs
-  also return validated PNG. Unsupported formats/scanned PDFs fail clearly.
+  also return validated PNG. Unsupported formats fail clearly; scanned PDFs use bounded local English OCR.
 
 No claim of universal file parsing, verified financial website integration, free AI,
 unlimited storage, unrestricted autonomy or always-on operation. Storage order is **Suga/local SQLite → configured PostgreSQL databases → temporary memory**.
@@ -323,3 +323,13 @@ extraction too. XLSM stored cells are now supported with macro binaries ignored;
 preserves sheet/row/cell positions and summarizes repeated values. Formulas are never
 run, and missing cached results are labeled. See FILE_SUPPORT.md for the exact tested
 formats—this is not universal support for every file extension.
+
+### Scanned and mixed PDFs
+
+PDF conversion now supports bounded local English OCR for scan-only/low-text pages,
+mixed text/scan documents and basic AcroForm values. Long PDFs return labeled partial
+extraction (first40pages,3OCR attempts,20k text) rather than claiming the entire document
+was read. The parser attempts compatible PDF/A, PDF/X/VT and PDF/UA content but does
+not certify those standards. Locked/corrupt/unsupported files may still fail.
+See [PDF_READING](docs/PDF_READING.md) for exact limits, resource requirements and the
+remaining unsupported formats. This is not universal support for every extension.
