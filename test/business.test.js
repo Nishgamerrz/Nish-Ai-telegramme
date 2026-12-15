@@ -189,14 +189,14 @@ test('new users get a password entry UI and can unlock with plain password witho
  }finally{await app.close();}
 }));
 test('chat-only production startup accepts a short chat key without owner or disk and shows elapsed thinking',async()=>{
- const {startApplication}=await import('../src/index.js');let handler,last='',calls=0;
+ const {startApplication}=await import('../src/index.js');let handler,last='',calls=0;const replies=[];
  const env={TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider',CHAT_KEY:'x',TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/webhook',TELEGRAM_WEBHOOK_SECRET:'fake_webhook'};
  const app=await startApplication(env,{
- telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},sendMessage:async(id,text)=>{last=text;return{message_id:1};},editMessageText:async(id,mid,text)=>{last=text;}}),
+ telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},sendMessage:async(id,text)=>{last=text;replies.push(text);return{message_id:1};},editMessageText:async(id,mid,text)=>{last=text;replies.push(text);}}),
  aiFactory:()=>({streamChat:async()=>{calls++;return{content:'Working answer'};}}),serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
  });
  const update=text=>handler.handleUpdate({message:{...msg(),text}});
- try{await update('/login x');assert.equal(last,'');await update('hello');assert.equal(calls,1);assert.match(last,/Thought for \d+ second/);assert.match(last,/Working answer/);assert.doesNotMatch(last,/Thinking…/);
+ try{await update('/login x');assert.equal(last,'');await update('hello');assert.equal(calls,1);const answer=replies.find(s=>s.includes('Thought for'));assert.match(answer,/Thought for \d+ second/);assert.match(answer,/Working answer/);assert.doesNotMatch(answer,/Thinking…/);assert.match(last,/durable memory could not be saved/);
  await update('/ownerlogin');assert.match(last,/Owner access is disabled/);
  }finally{await app.shutdown();}
 });
@@ -211,4 +211,43 @@ test('natural seconds reminder persists and sends once; ambiguous intervals ask 
  await app.close();app=await createBusiness({env,telegram,now:()=>now});now+=19999;await app.tick();assert.equal(sent.length,0);now++;await app.tick();assert.equal(sent.length,1);assert.match(sent[0][1],/check oven/);await app.tick();assert.equal(sent.length,1);
  await call('Remember that the shop opens at nine');assert.equal(replies.at(-1),'Saved.');now+=366*86400000;await app.tick();assert.match(app.context(msg()),/shop opens at nine/);
  }finally{await app.close();}
+}));
+
+test('full redacted chat archive survives restart, auto-loads privately, supports recall and forget',async()=>fixture(async path=>{
+ let app;const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'private-password'};let now=1000;
+ const call=(id,command,args='')=>app.handle({message:msg(id),command,args,text:`/${command} ${args}`,send:async()=>{}});
+ try{
+  app=await createBusiness({env,telegram:{},now:()=>now});
+  await call(1,'login',env.BOT_CHAT_PASSWORD);await call(2,'login',env.BOT_CHAT_PASSWORD);
+  const prompt='Private long question '+ 'Q'.repeat(1500)+' unique-question-tail';
+  const answer='Private long answer '+ 'A'.repeat(2000)+' unique-answer-tail';
+  await app.saveRequest(msg(1),prompt,'','pending');await app.saveTurn(msg(1),prompt,answer);await app.saveRequest(msg(1),prompt,answer,'completed');
+  await app.saveRequest(msg(2),'Other user question','other-private-answer','completed');
+  assert.match(app.context(msg(1)),/unique-answer-tail/);assert.doesNotMatch(app.context(msg(2)),/unique-answer-tail/);
+  const {DatabaseSync}=await import('node:sqlite');const disk=new DatabaseSync(path);
+  const snapshot=JSON.parse(disk.prepare('SELECT body FROM nish_checkpoints').get().body);disk.close();
+  const row=snapshot.tables.chat_history.find(r=>r.scope==='1:1');assert.equal(row.prompt,prompt);assert.equal(row.answer,answer);assert.equal(row.state,'completed');
+  await app.close();now+=400*86400000;app=await createBusiness({env,telegram:{},now:()=>now});
+  assert.match(app.context(msg(1)),/unique-answer-tail/);
+  assert.match(app.recall(msg(1),{query:'unique-question-tail'}),/Private long question/);
+  assert.doesNotMatch(app.recall(msg(2),{query:'unique-question-tail'}),/Private long question/);
+  assert.throws(()=>app.recall(msg(2),{scope:'1:1'}),/Unsupported/);
+  await call(1,'forget');assert.doesNotMatch(app.context(msg(1)),/unique-answer-tail/);
+  await app.close();app=await createBusiness({env,telegram:{},now:()=>now});assert.doesNotMatch(app.recall(msg(1)),/Private long question/);assert.match(app.recall(msg(2)),/other-private-answer/);
+ }finally{await app?.close();}
+}));
+
+test('restored finite sessions are extended, password rotation locks, logout persists and login is idempotent',async()=>fixture(async path=>{
+ const {DatabaseSync}=await import('node:sqlite');let now=1000,app,reply='';let env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'original'};
+ const call=(command,args='')=>app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async s=>{reply=s;}});
+ try{
+  app=await createBusiness({env,telegram:{},now:()=>now});await call('login','original');await app.close();
+  const disk=new DatabaseSync(path),row=disk.prepare('SELECT body FROM nish_checkpoints').get();const value=JSON.parse(row.body);value.tables.auth_sessions[0].expires=now+3600000;
+  disk.prepare('UPDATE nish_checkpoints SET body=?').run(JSON.stringify(value));disk.close();
+  app=await createBusiness({env,telegram:{},now:()=>now});now+=365*86400000;
+  reply='';await call('login');assert.equal(reply,'');assert.notEqual(app.context(msg()),null);
+  await call('remember','session is alive');await app.close();app=await createBusiness({env,telegram:{},now:()=>now});await call('memory');assert.match(reply,/session is alive/);
+  await app.close();env={...env,BOT_CHAT_PASSWORD:'rotated'};app=await createBusiness({env,telegram:{},now:()=>now});await call('memory');assert.match(reply,/Please unlock/);
+  await call('login','rotated');await call('logout');await app.close();app=await createBusiness({env,telegram:{},now:()=>now});await call('memory');assert.match(reply,/Please unlock/);
+ }finally{await app?.close();}
 }));

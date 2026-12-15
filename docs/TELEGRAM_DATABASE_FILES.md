@@ -128,3 +128,40 @@ Local persistence remains a SQLite `nish_checkpoints` snapshot containing logica
 `saved_files` and all other working tables; physical PostgreSQL separation does not
 change the local layout. No second Telegram bot, webhook, password, or web-manager route
 is added. No live PostgreSQL/provider/deployment verification is implied by local tests.
+
+## Login and private chat history
+
+A successful login has no time-based expiry. Matching, still-valid finite sessions
+from older snapshots are upgraded after restore. `/login` is a silent no-op when
+already unlocked. `/logout` and password changes still require reauthentication;
+changing either configured chat/owner password currently invalidates sessions.
+No password values are written into chat history. Login sessions are scoped to the
+Telegram private chat and sender, not shared across accounts/devices with different IDs.
+Sessions survive a restart only when the storage checkpoint succeeded. A nonpersistent
+local mount, missing/changed BUSINESS_ID, inaccessible store, schema conflict, or
+memory-only operation cannot provide durable login. Inspect `/storage`; do not delete
+or reorder store configuration to work around uncertainty.
+
+The new logical SQLite `chat_history` table stores full **redacted AI-request text and
+visible replies**, including pending/interrupted request state, not just the earlier
+650/800-character conversation summaries. It is checkpointed automatically into
+PostgreSQL **`public.ai_memory.body.tables.chat_history`** when a database is the chosen
+write tier, or into the local SQLite checkpoint when local storage wins. Files remain
+in `public.files`. This does not force replication to PostgreSQL while local is healthy.
+Existing historical snippets are preserved; text never previously saved cannot be
+reconstructed. Password commands, Telegram UI/status messages, tool diagnostics,
+hidden reasoning and all Telegram message history are not a chat export.
+
+Archive quotas: 100,000 combined characters per request/reply; 250 turns / 512 KiB
+UTF-8 text per user; 1,000 turns / 2 MiB globally, within the existing 8 MiB total
+checkpoint cap. Writes beyond quotas fail visibly via recovery-checkpoint warnings,
+without silently pruning older chats. `/forget` deletes the requesting user's archive
+alongside their notes/files/preferences; operator/provider backups remain separate.
+Completed-turn context loads automatically (recent bounded excerpts). The existing
+`recall_chat_memory` tool searches this user's archive and notes on demand; results are
+bounded, not the whole archive in every prompt. Context is untrusted data.
+
+No user can request another user's private chats/memory via a prompt or a supplied
+scope/ID, even with the same bot password. Cross-user sharing needs a separate explicit,
+authorized sharing feature; none is added here. Autonomous retrieval stays within the
+requesting user's authorization and does not permit automatic sensitive mutations.
