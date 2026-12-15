@@ -58,7 +58,7 @@ environment (locally, use `node --env-file=.env src/apiIndex.js`).
 | `RECENT_MESSAGE_WINDOW` | Legacy parsed setting16 (4–60); effective history remains hard-bounded to8 turns/16k chars | Compatibility only; not secret |
 | `OWNER_TELEGRAM_IDS`, `VIRTUAL_CLI_ALLOWED_TELEGRAM_IDS` | Deprecated, ignored; **do not set IDs in env** | Runtime membership replaces these |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Ignored legacy setting, no tunnel launched | Remove it; if left configured it is **secret** |
-| `DATABASE_URL`, numbered `DATABASE_URL_N` / `DATABASE_URLN`, `POSTGRES_URL`, `POSTGRESQL_URL` | Optional PostgreSQL failover, max five unique URLs in numeric lexical variable-name order | Operator; **secrets** |
+| `DATABASE_URL`, numbered `DATABASE_URL_N` / `DATABASE_URLN`, `POSTGRES_URL`, `POSTGRESQL_URL`, `AI_DATABASE_URL_N` | Optional PostgreSQL failover and named file source labels; dynamically discovered in numeric order | Operator; **secrets** |
 
 No URLs/Docs/OpenAI settings are needed for normal chat, reminders or manual business
 workflows. `/watch` without sources explains that monitoring is not configured;
@@ -229,8 +229,7 @@ writes. Recovery to an earlier tier happens on a later changed-state save, not b
 `/storage` reports mode/configured/unverified tiers without credentials.
 
 PostgreSQL needs permission to create/use public.nish_checkpoints. Connections are
-limited to one per database, with5s connection/query/server-statement timeouts and10s
-idle expiry. TLS certificate verification is default; explicit URL `sslmode=disable`
+short-lived, with at most one connection per scoped query and5s connection/query/server-statement timeouts. Each query closes its pool rather than retaining sockets for every configured target. TLS certificate verification is default; explicit URL `sslmode=disable`
 opts out (trusted private networks only). URL certificate flags are not supported.
 Other database engines, secondary-path env names and unrelated existing database
 schemas are not imported. No live database compatibility/load test was performed.

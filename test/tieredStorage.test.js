@@ -42,13 +42,37 @@ test('PostgreSQL adapter uses scoped parameterized checkpoints, revision checks 
   }
  }
  let db=await postgresTier('postgresql://fake:fake@db.example/business',0,Pool);
- assert.deepEqual(config.ssl,{rejectUnauthorized:true});await db.write('tenant',1,state('private note'));assert.equal((await db.read('tenant')).state.tables.records[0].body,'private note');
+ await db.write('tenant',1,state('private note'));assert.deepEqual(config.ssl,{rejectUnauthorized:true});assert.equal((await db.read('tenant')).state.tables.records[0].body,'private note');
  await assert.rejects(()=>db.write('tenant',1,state('conflict')),e=>e.code==='STORAGE_CONFLICT');assert.equal(queries.some(([sql])=>sql.includes('private note')),false);
  await db.erase('tenant');assert.equal(await db.read('tenant'),null);await db.close();
- db=await postgresTier('postgresql://fake:fake@db.internal/business?sslmode=disable',0,Pool);assert.equal(config.ssl,false);await db.close();
+ db=await postgresTier('postgresql://fake:fake@db.internal/business?sslmode=disable',0,Pool);await db.read('tenant');assert.equal(config.ssl,false);await db.close();
 });
 test('a runtime revision conflict does not spill conflicting state into another database',async()=>{
  const local=tier('suga'),db=tier('database-1');const storage=await createTieredStorage({env:{},tiers:[local,db]});
  local.write=async()=>{throw Object.assign(new Error('concurrent writer'),{code:'STORAGE_CONFLICT'});};await storage.save(state('conflict'));
  assert.equal(storage.uncertain,true);assert.equal(db.writes,0);await storage.close();
+});
+test('numbered AI database aliases keep stable labels and detect conflicting slot assignments',async()=>{
+ const {databaseConfigurations}=await import('../src/tieredStorage.js');
+ const one='postgresql://fake:fake@one.example/db',two='postgresql://fake:fake@two.example/db';
+ assert.deepEqual(databaseConfigurations({AI_DATABASE_URL_12:two,AI_DATABASE_URL_1:one,DATABASE_URL:one}).map(d=>d.label),['AI_Database_1','AI_Database_12']);
+ assert.deepEqual(databaseUrls({AI_DATABASE_URL_1:one,AI_DATABASE_URL_12:two}),[one,two]);
+ assert.throws(()=>databaseConfigurations({AI_DATABASE_URL_1:two,DATABASE_URL:one}),/Conflicting/);
+});
+test('PostgreSQL named-file reader uses fixed parameterized SQL, user scope and size filters without writes',async()=>{
+ const {postgresTier}=await import('../src/tieredStorage.js');const queries=[];
+ class Pool{on(){}async end(){}async query(sql,args){queries.push({sql,args});return{rows:sql.includes('to_regclass')?[{name:'nish_checkpoints'}]:[{id:'a'.repeat(24),filename:'sales.pdf',raw:'YQ==',extracted:'[]'}]};}}
+ const db=await postgresTier('postgresql://fake:fake@one.example/db',0,Pool);
+ try{const row=await db.readFile('tenant','42:42',{filename:"sales' OR 1=1 --.pdf"});assert.equal(row.filename,'sales.pdf');const query=queries.at(-1);assert.deepEqual(query.args,['tenant','42:42',null,"sales' OR 1=1 --.pdf"]);assert.match(query.sql,/file->>'scope'=\$2/);assert.doesNotMatch(query.sql,/OR 1=1/);assert.ok(queries.every(q=>!/^\s*(INSERT|UPDATE|DELETE|CREATE)/.test(q.sql)));}finally{await db.close();}
+});
+test('database discovery has no small target cap and preserves sparse numeric labels',async()=>{
+ const {databaseConfigurations}=await import('../src/tieredStorage.js');
+ const env=Object.fromEntries(Array.from({length:60},(_,i)=>[`AI_DATABASE_URL_${i+1}`,`postgresql://fake:fake@db${i+1}.example/test`]));env.AI_DATABASE_URL_1001='postgresql://fake:fake@sparse.example/test';
+ const sources=databaseConfigurations(env);assert.equal(sources.length,61);assert.equal(sources.at(-1).label,'AI_Database_1001');assert.equal(databaseUrls(env).length,61);
+});
+test('database content search binds tokens and owned IDs rather than accepting SQL fragments or identities',async()=>{
+ const {postgresTier}=await import('../src/tieredStorage.js');const queries=[];let open=0,maxOpen=0;
+ class Pool{constructor(){open++;maxOpen=Math.max(open,maxOpen);}on(){}async end(){open--;}async query(sql,args){queries.push({sql,args});return {rows:sql.includes('to_regclass')?[{name:'nish_checkpoints'}]:[{id:'a'.repeat(24),filename:'sales.pdf'}]};}}
+ const db=await postgresTier('postgresql://fake:fake@one.example/db',0,Pool);
+ try{const results=await db.searchFiles('tenant','42:42','sales PDF',['a'.repeat(24)]);assert.equal(results[0].filename,'sales.pdf');assert.deepEqual(queries.at(-1).args,['tenant','42:42',['sales','pdf'],['a'.repeat(24)]]);assert.match(queries.at(-1).sql,/ANY\(\$4::text\[\]\)/);assert.equal(open,0);assert.equal(maxOpen,1);}finally{await db.close();}
 });

@@ -514,7 +514,7 @@ export function createNishAiClient({
               call.args && typeof call.args === "object" && !Array.isArray(call.args);
             let result;
             if (!valid) throw new NishAiError("Nish AI returned an invalid tool call. Please try again.", { code:"INVALID_HANDOFF" });
-            else if (["run_virtual_cli","run_curl","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)) {
+            else if (["run_virtual_cli","run_curl","load_database_file","search_database_files","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)) {
               result = executeTool ? await executeTool({ name, args:call.args }) : { ok:false,error:"CLI disabled or unauthorized" };
             } else if(['fetch_url_markdown','deep_scrape'].includes(name)){
               try{
@@ -528,7 +528,7 @@ export function createNishAiClient({
               if(!result.ok)result.error='This browser-only tool is unavailable. Use server-side search_web for web search, or answer without browsing; never claim a search succeeded.';
             }
             const res = { id: String(call.callId || "invalid"), name, ok:result.ok === true,
-              ...(result.ok ? { content: String(result.content || "Completed").slice(0,7000) } : { error:["run_virtual_cli","run_curl","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)?"Unsupported, disabled, blocked or failed tool operation":String(result.error || "Unsupported tool operation").slice(0,500) }) };
+              ...(result.ok ? { content: String(result.content || "Completed").slice(0,7000) } : { error:["run_virtual_cli","run_curl","load_database_file","search_database_files","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)?"Unsupported, disabled, blocked or failed tool operation":String(result.error || "Unsupported tool operation").slice(0,500) }) };
             await recordToolEvent(call.id, call.name, res.ok ? "completed" : "failed");
             results.push(res);
           }

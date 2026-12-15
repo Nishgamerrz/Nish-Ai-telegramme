@@ -5,11 +5,22 @@ const MAX=8*1024*1024;
 export const TABLES=['records','meta','members','auth_sessions','login_attempts','password_prompts','job_receipts','received_updates','workflow_items','confirmations','business_schedules','saved_files','user_preferences','chat_requests'];
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const hash=s=>createHash('sha256').update(s).digest('hex');
-export function databaseUrls(env){
- const values=Object.entries(env).filter(([k,v])=>v&&/^(?:DATABASE_URL(?:_?\d+)?|POSTGRES_URL|POSTGRESQL_URL)$/.test(k)).sort(([a],[b])=>a.localeCompare(b,undefined,{numeric:true}));
- const out=[...new Set(values.map(([,v])=>String(v).trim()))];if(out.length>5)throw new Error('At most five configured databases');
- for(const value of out){const u=new URL(value);if(!['postgres:','postgresql:'].includes(u.protocol)||!u.hostname)throw new Error('Only PostgreSQL connection URLs supported');}return out;
+export function databaseConfigurations(env){
+ const configured=new Map(),fallback=[];
+ for(const [key,value] of Object.entries(env)){
+  if(!value)continue;
+  const match=key.match(/^(?:AI_)?DATABASE_URL(?:_?([1-9]\d*))?$/);
+  if(!match){if(['POSTGRES_URL','POSTGRESQL_URL'].includes(key))fallback.push(String(value).trim());continue;}
+  const number=Number(match[1]||1),url=String(value).trim();if(!Number.isSafeInteger(number))throw new Error('Invalid database number');
+  if(configured.has(number)&&configured.get(number)!==url)throw new Error('Conflicting numbered database configuration');configured.set(number,url);
+ }
+ for(const url of fallback)if(![...configured.values()].includes(url)){let n=1;while(configured.has(n))n++;configured.set(n,url);}
+ return [...configured].sort(([a],[b])=>a-b).map(([number,url])=>{
+  const parsed=new URL(url);if(!['postgres:','postgresql:'].includes(parsed.protocol)||!parsed.hostname)throw new Error('Only PostgreSQL connection URLs supported');
+  return {label:`AI_Database_${number}`,url};
+ });
 }
+export function databaseUrls(env){return [...new Set(databaseConfigurations(env).map(d=>d.url))];}
 export function capture(db){const tables={};for(const name of TABLES){if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name))tables[name]=db.prepare(`SELECT * FROM ${name}`).all();}return {version:3,tables};}
 export function restore(db,state,names=TABLES){
  if(!state)return;if(state.version!==3||!state.tables||typeof state.tables!=='object')throw new Error('Unsupported snapshot');
@@ -49,13 +60,32 @@ function localTier(path,DatabaseSync){
 }
 export async function postgresTier(url,index,PoolType){
  const Pool=PoolType||(await import('pg')).Pool;const parsed=new URL(url);const tls=parsed.searchParams.get('sslmode')!=='disable';parsed.searchParams.delete('sslmode');parsed.searchParams.delete('sslcert');parsed.searchParams.delete('sslkey');parsed.searchParams.delete('sslrootcert');
- const pool=new Pool({connectionString:parsed.toString(),ssl:tls?{rejectUnauthorized:true}:false,max:1,connectionTimeoutMillis:5000,query_timeout:5000,statement_timeout:5000,idleTimeoutMillis:10000,allowExitOnIdle:true});
- pool.on('error',()=>{});
+ const options={connectionString:parsed.toString(),ssl:tls?{rejectUnauthorized:true}:false,max:1,connectionTimeoutMillis:5000,query_timeout:5000,statement_timeout:5000,idleTimeoutMillis:1000,allowExitOnIdle:true};
+ // Discover any configured target count without holding one socket pool per database.
+ const pool={async query(...args){const connection=new Pool(options);connection.on('error',()=>{});try{return await connection.query(...args);}finally{await connection.end();}},async end(){}};
  return {name:`database-${index+1}`,
   async read(tenant){
    const exists=await pool.query("SELECT to_regclass('public.nish_checkpoints') AS name");if(!exists.rows[0].name)return null;
    const size=await pool.query('SELECT revision,octet_length(body::text) AS bytes FROM public.nish_checkpoints WHERE tenant=$1',[tenant]);if(!size.rows.length)return null;if(Number(size.rows[0].bytes)>MAX)throw new Error('Snapshot limit');
    const result=await pool.query('SELECT revision,body FROM public.nish_checkpoints WHERE tenant=$1',[tenant]);return {revision:Number(result.rows[0].revision),state:result.rows[0].body};
+  },
+  async searchFiles(tenant,scope,query,ids){
+   const exists=await pool.query("SELECT to_regclass('public.nish_checkpoints') AS name");if(!exists.rows[0].name)return [];
+   const tokens=query.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0,8)||[];if(!tokens.length)return [];
+   const result=await pool.query(`SELECT file->>'id' AS id,file->>'filename' AS filename
+    FROM public.nish_checkpoints c CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(c.body->'tables'->'saved_files')='array' THEN c.body->'tables'->'saved_files' ELSE '[]'::jsonb END) AS file
+    WHERE c.tenant=$1 AND c.body->>'version'='3' AND file->>'scope'=$2 AND file->>'id'=ANY($4::text[])
+    AND NOT EXISTS(SELECT 1 FROM unnest($3::text[]) AS term WHERE strpos(lower(coalesce(file->>'filename','')||' '||coalesce(file->>'extracted','')),term)=0)
+    LIMIT 10`,[tenant,scope,tokens,ids]);return result.rows;
+  },
+  async readFile(tenant,scope,selector){
+   const exists=await pool.query("SELECT to_regclass('public.nish_checkpoints') AS name");if(!exists.rows[0].name)return null;
+   const result=await pool.query(`SELECT file->>'id' AS id,file->>'filename' AS filename,file->>'raw' AS raw,file->>'extracted' AS extracted
+    FROM public.nish_checkpoints c CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(c.body->'tables'->'saved_files')='array' THEN c.body->'tables'->'saved_files' ELSE '[]'::jsonb END) AS file
+    WHERE c.tenant=$1 AND c.body->>'version'='3' AND file->>'scope'=$2
+    AND (($3::text IS NOT NULL AND file->>'id'=$3) OR ($3::text IS NULL AND lower(file->>'filename')=lower($4)))
+    AND octet_length(file->>'raw')<=2796204 AND octet_length(file->>'extracted')<=90000 LIMIT 2`,[tenant,scope,selector.id||null,selector.filename||null]);
+   if(result.rows.length>1)throw new Error('Ambiguous database filename');return result.rows[0]||null;
   },
   async write(tenant,revision,state){
    const body=JSON.stringify(state);if(Buffer.byteLength(body)>MAX)throw new Error('Snapshot limit');
@@ -70,11 +100,12 @@ export async function postgresTier(url,index,PoolType){
 // Whole bounded business-state checkpoints, not unrelated per-user shards. Single writer/replica only.
 export async function createTieredStorage({env,DatabaseSync,tiers:injected}){
  const tenant=env.BUSINESS_ID||'default',tiers=[],unavailable=[];
+ const databases=databaseConfigurations(env),urls=databaseUrls(env);
  if(injected)tiers.push(...injected);
  else{
   const path=env.BUSINESS_DB_PATH||env.SQLITE_PATH;
   if(path)try{tiers.push(localTier(path,DatabaseSync));}catch{unavailable.push('suga');}
-  const urls=databaseUrls(env);for(let i=0;i<urls.length;i++)try{tiers.push(await postgresTier(urls[i],i));}catch{unavailable.push(`database-${i+1}`);}
+  for(let i=0;i<urls.length;i++)try{tiers.push(await postgresTier(urls[i],i));}catch{unavailable.push(`database-${i+1}`);}
  }
  const snapshots=[];
  for(const tier of tiers)try{const snapshot=await tier.read(tenant);if(snapshot)snapshots.push({...snapshot,tier:tier.name});}catch{unavailable.push(tier.name);}
@@ -84,6 +115,20 @@ export async function createTieredStorage({env,DatabaseSync,tiers:injected}){
  let serial=Promise.resolve(),deletionPending=Boolean(state?.purgeOlder),queued=0;
  const result={
   initial:unsafe?null:state,
+  get databases(){return databases.map(({label})=>label);},
+  async searchDatabaseFiles(label,scope,query,ids){
+   if(unsafe)throw new Error('Storage authority unavailable');
+   const configured=databases.find(d=>d.label===label);if(!configured)throw new Error('Database not configured');
+   const tier=tiers.find(t=>t.name===`database-${urls.indexOf(configured.url)+1}`);
+   if(!tier?.searchFiles)throw new Error('Database searches unavailable');return tier.searchFiles(tenant,scope,query,ids);
+  },
+  async readDatabaseFile(label,scope,selector){
+   if(unsafe)throw new Error('Storage authority unavailable');
+   const configured=databases.find(d=>d.label===label);if(!configured)throw new Error('Database not configured');
+   const tier=tiers.find(t=>t.name===`database-${urls.indexOf(configured.url)+1}`);
+   if(!tier?.readFile)throw new Error('Database file reads unavailable');
+   return tier.readFile(tenant,scope,selector);
+  },
   get unavailableTiers(){return [...new Set(unavailable)];},
   get configuredTiers(){return [...new Set([...tiers.map(t=>t.name),...unavailable])];},
   get mode(){return unsafe?'memory':mode;},
