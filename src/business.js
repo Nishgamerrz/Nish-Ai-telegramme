@@ -1,3 +1,4 @@
+import {fileButtons} from './fileButtons.js';
 import {createSavedFiles} from './savedFiles.js';
 import {parseChatAction} from './chatActions.js';
 import {createTieredStorage,capture,restore,TABLES} from './tieredStorage.js';
@@ -172,7 +173,24 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       }
     }catch(error){if(!closed){pause();await storageAlert(error);}}finally{try{await flush();}catch{/* Storage warnings are reported without raw diagnostics. */}clearTimeout(deadline);busy=false;controller=null;}
   }
+  async function sendSavedFile(message,args){
+    if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['id','filename'].includes(k))||Boolean(args.id)===Boolean(args.filename))throw new Error('Specify one saved file');
+    let id=args.id;
+    if(args.filename){
+      if(typeof args.filename!=='string'||args.filename.length>120)throw new Error('Invalid filename');
+      const matches=savedFiles.list(message).filter(f=>f.filename.toLowerCase()===args.filename.toLowerCase());
+      if(matches.length!==1)throw new Error('File missing or filename ambiguous');id=matches[0].id;
+    }
+    const file=savedFiles.get(message,id);
+    try{await telegram.sendDocument(message.chat.id,file.filename,file.buffer,'',{mediaType:'application/octet-stream'});return {ok:true,content:`Sent saved file: ${file.filename}`};}
+    finally{file.buffer.fill(0);}
+  }
   return {
+    sendSavedFile,
+    async fileCallback(query){
+      if(!query?.from||query.from.is_bot||query.message?.chat?.type!=='private'||!/^file:[a-f0-9]{24}$/.test(query.data||''))throw new Error('Invalid file callback');
+      return sendSavedFile({chat:query.message.chat,from:query.from},{id:query.data.slice(5)});
+    },
     pause,
     savedFiles,
     getRequest(message){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope))return null;return db.prepare('SELECT prompt,partial,state FROM chat_requests WHERE scope=?').get(scope)||null;},
@@ -222,7 +240,14 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
         const name=String(text).match(/^(?:please )?call me (.{1,120})[.!]?$/i);
         const style=String(text).match(/^(?:please )?(?:respond|speak|talk|reply) (.{1,240})$/i);
         if(name||style){db.prepare('INSERT OR REPLACE INTO user_preferences VALUES(?,?,?)').run(scope,name?'name':'style',redact((name||style)[1]));await flush();}
-        if(/^(?:show|list)(?: my| saved)* files[.!]?$/i.test(text.trim())){await send(savedFiles.list(message).map(f=>`${f.id} — ${f.filename}`).join('\n')||'No saved files.');return true;}
+        if(/^(?:show|list)(?: my| saved)* files[.!]?$/i.test(text.trim())){const files=savedFiles.list(message);await send(files.map(f=>`${f.id} — ${f.filename}`).join('\n')||'No saved files.',files.length?{reply_markup:fileButtons(files)}:{});return true;}
+        const namedFile=String(text).trim().match(/^(?:please )?(?:send|show)(?: me)? (?:the |saved )?(?:file )?["`*]*([^\n]+?)["`*]*[.!]?$/i);
+        if(namedFile){
+          const filename=namedFile[1].trim();
+          const matches=savedFiles.list(message).filter(f=>f.filename.toLowerCase()===filename.toLowerCase());
+          if(matches.length===1){await sendSavedFile(message,{id:matches[0].id});return true;}
+          if(matches.length>1){await send('Several saved files have that name. Choose a file:',{reply_markup:fileButtons(matches)});return true;}
+        }
         const fileAction=String(text).trim().match(/^(download|delete) (?:saved )?file ([a-f0-9]{24})$/i);
         if(fileAction){
           if(fileAction[1].toLowerCase()==='delete'){savedFiles.remove(message,fileAction[2]);await send('Saved file deleted.');}

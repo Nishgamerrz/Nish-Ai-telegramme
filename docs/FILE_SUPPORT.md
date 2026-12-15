@@ -106,3 +106,23 @@ Final replies omit transient tool status lines; a tool left at “running” by 
 will no longer be printed as still running after the final response. Upstream generated
 files must still satisfy artifact validation/delivery limits. No upstream API/tool server
 or website repository was changed.
+
+## Clickable file delivery
+
+Final replies mentioning known saved filenames now get inline Open buttons; generated
+artifacts are retained after successful delivery when quotas permit. `list my files`
+includes clickable buttons for the saved originals, rather than bold names alone.
+`send me FILENAME` and `show me FILENAME` resend an exact case-insensitive filename;
+duplicates produce choices. The existing download-by-ID form remains supported.
+Buttons send the document, not a public storage URL. Callback handling rechecks private
+chat, current authentication and user ownership; stale/forwarded/forged buttons do not
+bypass scope or deletion. Generated files share the same storage quotas as uploads.
+
+Upstream tool-registration prompt: advertise the client-owned `send_saved_file` tool
+with arguments exactly one of `{id:string}` or `{filename:string}`. Emit a validated
+handoff with callId and continuation using the existing contract. Never accept a target
+user/chat/path/URL from the model. The Telegram client sends only to the authenticated
+caller's chat and reports success only after Telegram accepts actual document bytes.
+Do not claim delivery from bold text, a file link, tool status or a missing artifact.
+Tool errors must not be converted into invented public download URLs. Test ordinary
+chat and direct API handoffs; other clients must implement their own delivery behavior.

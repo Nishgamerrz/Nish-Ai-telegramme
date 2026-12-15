@@ -275,3 +275,25 @@ client continuation budget is20 rounds, still bounded by turn deadlines/rate lim
 Generated attachments no longer receive the bot's “Created by Nish AI” caption.
 Embedded PDF watermarks/designs require upstream renderer changes; the copyable prompt
 and exact recovery limits are in [CHAT_RECOVERY_AND_PDF_PROMPT](docs/CHAT_RECOVERY_AND_PDF_PROMPT.md).
+
+### Clickable files in Telegram
+
+A bold filename alone cannot open a document in Telegram. The bot now shows real
+**Open** inline buttons for saved files mentioned in final AI replies, and `list my
+files` includes buttons for all saved files (up to the existing20-file user limit).
+Tapping sends the actual original document into that authenticated private chat.
+You can also say `send me report.pdf` or `show me report.pdf`; duplicate names produce
+a choice of file buttons instead of guessing. Deleted/locked/unauthorized files fail
+without exposing their bytes. Forwarding a button does not grant access to its owner.
+
+Successfully delivered generated artifacts are now also saved for later download when
+storage quotas permit. Storage failure is reported; a one-time attachment can still
+be opened directly even when it could not be retained. Buttons survive restart only
+when their file and authentication checkpoints survive; they are not public URLs.
+
+The client supports a `send_saved_file` handoff with exactly `{id}` or `{filename}`.
+The upstream agent must register this tool to request it by name; automatic filename
+buttons and natural-language resend do not require that upstream change. Scope comes
+from Telegram, never from a model-supplied user/chat/recipient argument. Up to4 saved-file
+tool deliveries are allowed per turn; exact repeated requests reuse the same result.
+No arbitrary filesystem paths, URLs or cross-user sending are supported.

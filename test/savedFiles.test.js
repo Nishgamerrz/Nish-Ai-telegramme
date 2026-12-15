@@ -69,3 +69,38 @@ test('Continue restores the latest interrupted request after restart instead of 
  const recalled=await requests.at(-1).executeTool({name:'recall_chat_memory',args:{limit:5}});assert.equal(recalled.ok,true);assert.match(recalled.content,/Fetch links/);
  }finally{await app?.shutdown();await rm(dir,{recursive:true,force:true});}
 });
+test('file list has real buttons; callbacks and named delivery enforce authentication and user scope',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'file-buttons-'));let app,reply,extra;const sent=[];
+ const env={BOT_CHAT_PASSWORD:'fake-pass',BUSINESS_DB_PATH:join(dir,'bot.sqlite')};
+ const telegram={sendDocument:async(chat,name,buffer)=>sent.push({chat,name,body:buffer.toString()})};
+ const call=(id,text,command,args='')=>app.handle({message:message(id),text,rawText:text,command,args,send:async(body,options)=>{reply=body;extra=options;}});
+ try{
+ app=await createBusiness({env,telegram});await call(1,'/login fake-pass','login','fake-pass');await call(2,'/login fake-pass','login','fake-pass');
+ const id=await app.savedFiles.save(message(1),{filename:'report.pdf',buffer:Buffer.from('%PDF-1.4 saved')});
+ await call(1,'list my files');assert.match(reply,/report.pdf/);assert.equal(extra.reply_markup.inline_keyboard[0][0].callback_data,`file:${id}`);
+ await app.close();app=await createBusiness({env,telegram});
+ await app.fileCallback({from:{id:1},message:{chat:{id:1,type:'private'}},data:`file:${id}`});assert.equal(sent.length,1);assert.equal(sent[0].name,'report.pdf');
+ await assert.rejects(()=>app.fileCallback({from:{id:2},message:{chat:{id:2,type:'private'}},data:`file:${id}`}));
+ await assert.rejects(()=>app.fileCallback({from:{id:1},message:{chat:{id:-1,type:'group'}},data:`file:${id}`}));
+ await call(1,'send me report.pdf');assert.equal(sent.length,2);
+ await assert.rejects(()=>app.sendSavedFile(message(1),{id,userId:2}));
+ await call(1,'/logout','logout');await assert.rejects(()=>app.fileCallback({from:{id:1},message:{chat:{id:1,type:'private'}},data:`file:${id}`}));assert.equal(sent.length,2);
+ }finally{await app?.close();await rm(dir,{recursive:true,force:true});}
+});
+test('generated file mention gets a working download button and AI send_saved_file delivers actual saved bytes',async()=>{
+ const {startApplication}=await import('../src/index.js');const dir=await mkdtemp(join(tmpdir(),'generated-buttons-'));let app,handler,calls=0;
+ const sends=[],keyboards=[],acks=[];
+ const env={TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider',BOT_CHAT_PASSWORD:'fake-pass',BUSINESS_DB_PATH:join(dir,'bot.sqlite'),TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/hook',TELEGRAM_WEBHOOK_SECRET:'fake_webhook'};
+ const start=()=>startApplication(env,{
+ telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},answerCallbackQuery:async id=>acks.push(id),sendMessage:async(id,text,options)=>{if(options?.reply_markup)keyboards.push(options.reply_markup);return{message_id:1};},editMessageText:async()=>{},sendDocument:async(id,name,buffer)=>sends.push({id,name,body:buffer.toString()})}),
+ aiFactory:()=>({streamChat:async r=>{calls++;if(calls===1){r.onArtifact({filename:'result.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 generated').toString('base64')});return{content:'Here is **result.pdf**'};}const result=await r.executeTool({name:'send_saved_file',args:{filename:'result.pdf'}});assert.equal(result.ok,true);return{content:'Sent result.pdf.'};}}),
+ serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
+ });
+ const update=text=>handler.handleUpdate({message:{...message(1),message_id:1,text}});
+ try{
+ app=await start();await update('/login fake-pass');await update('Make a PDF');assert.equal(sends.length,1);
+ const button=keyboards.at(-1).inline_keyboard[0][0];assert.match(button.callback_data,/^file:[a-f0-9]{24}$/);
+ await app.shutdown();app=await start();await handler.handleUpdate({callback_query:{id:'callback-1',from:{id:1},message:{chat:{id:1,type:'private'}},data:button.callback_data}});assert.equal(sends.length,2);assert.deepEqual(acks,['callback-1']);
+ await update('Please return my earlier document');assert.equal(sends.length,3);assert.equal(sends[2].body,'%PDF-1.4 generated');
+ }finally{await app?.shutdown();await rm(dir,{recursive:true,force:true});}
+});
