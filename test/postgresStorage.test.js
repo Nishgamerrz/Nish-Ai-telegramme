@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {postgresTier} from '../src/postgresStorage.js';
 const file={scope:'42:42',id:'a'.repeat(24),filename:'sales.pdf',raw:'YQ==',extracted:'[]',bytes:6,created:123};
-const state=(files=[file])=>({version:3,tables:{records:[{scope:'42:42',body:'remember me'}],saved_files:files,user_preferences:[{scope:'42:42',value:'quiet'}]}});
+const state=(files=[file])=>({version:3,tables:{chat_history:[{id:1,scope:'42:42',prompt:'archived question',answer:'complete answer',state:'completed',created:123}],records:[{scope:'42:42',body:'remember me'}],saved_files:files,user_preferences:[{scope:'42:42',value:'quiet'}]}});
 async function fixture(){
  const pg=new PGlite();let config;
  class Pool{constructor(c){config=c;}on(){}async end(){}async connect(){return {query:async(sql,args)=>{

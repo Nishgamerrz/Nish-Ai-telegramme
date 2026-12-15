@@ -24,7 +24,7 @@ test('Telegram JPG without vision credentials becomes OCR workspace text, not un
  await handler.handleUpdate({message:{...message,document:{file_id:'fake-image',file_name:'invoice.jpg',file_size:300000}}});
  assert.match(request.workspaceFiles[0].content,/INVOICE/);assert.match(request.workspaceFiles[0].content,/12345/);
  assert.equal(sent.some(s=>s.includes('no supported text/vision extraction succeeded')),false);
- assert.match(sent.at(-1),/Thought for/);assert.doesNotMatch(sent.at(-1),/— running|Thinking…/);
+ const answer=sent.find(s=>s.includes('Thought for'));assert.match(answer,/Thought for/);assert.doesNotMatch(answer,/— running|Thinking…/);assert.match(sent.at(-1),/durable memory could not be saved/);
  assert.match(request.messages.at(-1).content,/can save personal reminders/);
  }finally{await app.shutdown();}
 });

@@ -12,6 +12,7 @@ export function createBusinessAuth({db,env,now}){
  function member(scope){return db.prepare('SELECT * FROM members WHERE scope=?').get(scope);}
  return {
   member,
+  resume(){db.prepare('UPDATE auth_sessions SET expires=? WHERE version=? AND expires>?').run(8640000000000000,version,now());},
   ownerAvailable:ownerEnabled,
   pending(scope){return db.prepare('SELECT owner FROM password_prompts WHERE scope=? AND expires>?').get(scope,now());},
   prompt(scope,owner=false){if(db.prepare('SELECT count(*) n FROM password_prompts').get().n>=1000)db.prepare('DELETE FROM password_prompts WHERE expires<=?').run(now());if(db.prepare('SELECT count(*) n FROM password_prompts').get().n>=1000)throw new Error('Login busy');db.prepare('INSERT OR REPLACE INTO password_prompts VALUES(?,?,?)').run(scope,now()+300000,owner?1:0);},

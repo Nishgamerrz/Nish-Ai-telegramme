@@ -1,3 +1,4 @@
+import {createChatHistory} from './chatHistory.js';
 import {fileButtons} from './fileButtons.js';
 import {createSavedFiles} from './savedFiles.js';
 import {parseChatAction} from './chatActions.js';
@@ -71,8 +72,10 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
   const workflows=createWorkflows({db,auth,env,now,pause,hasImages:Boolean(media?.generate),queueImage:(scope,body)=>add(scope,'imagejob',body,now()),addReminder:(scope,body,due)=>add(scope,'reminder',body,due)});
   db.exec('CREATE TABLE IF NOT EXISTS chat_requests(scope TEXT PRIMARY KEY,prompt TEXT NOT NULL,partial TEXT NOT NULL,state TEXT NOT NULL,updated INTEGER NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS user_preferences(scope TEXT NOT NULL,kind TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(scope,kind))');
+  const chatHistory=createChatHistory({db,now});
   const savedFiles=createSavedFiles({db,auth,now,flush});
   restore(db,storage.initial,TABLES.filter(n=>!['records','meta'].includes(n)));
+  baseAuth.resume();
   // Personal memory is user-deleted or quota-limited, not age-expired.
   db.prepare("UPDATE records SET expires=? WHERE kind IN ('memory','conversation')").run(8640000000000000);
   let dirty=0,savedDirty=-1,erasePending=false;
@@ -221,7 +224,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       }catch(error){buffer.fill(0);throw error;}finally{current.buffer.fill(0);}
     },
     getRequest(message){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope))return null;return db.prepare('SELECT prompt,partial,state FROM chat_requests WHERE scope=?').get(scope)||null;},
-    async saveRequest(message,prompt,partial,state){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope)||!['pending','interrupted','completed'].includes(state))return;db.prepare('INSERT OR REPLACE INTO chat_requests VALUES(?,?,?,?,?)').run(scope,redact(prompt).slice(0,4000),redact(partial).slice(-1500),state,now());await flush();},
+    async saveRequest(message,prompt,partial,state){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope)||!['pending','interrupted','completed'].includes(state))return;chatHistory.save(scope,redact(prompt),redact(partial),state);db.prepare('INSERT OR REPLACE INTO chat_requests VALUES(?,?,?,?,?)').run(scope,redact(prompt).slice(0,4000),redact(partial).slice(-1500),state,now());await flush();},
     recall(message,options={}){
       if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['query','limit'].includes(k)))throw new Error('Unsupported memory arguments');
       const {query='',limit=12}=options;
@@ -230,7 +233,9 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       if(typeof query!=='string'||query.length>200||!Number.isInteger(limit)||limit<1||limit>20)throw new Error('Memory query limit');
       const rows=db.prepare("SELECT body FROM records WHERE scope=? AND kind IN ('memory','conversation') AND instr(lower(body),lower(?))>0 ORDER BY id DESC LIMIT ?").all(scope,query,limit).reverse();
       const request=db.prepare('SELECT prompt,partial,state FROM chat_requests WHERE scope=?').get(scope);
-      return JSON.stringify({latestRequest:request||null,records:rows.map(r=>r.body),bounded:true}).slice(0,7000);
+      const result={latestRequest:request?{...request,prompt:request.prompt.slice(0,400),partial:request.partial.slice(0,400)}:null,records:rows.map(r=>r.body.slice(0,500)).slice(0,4),chat:chatHistory.search(scope,query,Math.min(limit,2)),bounded:true};
+      while(JSON.stringify(result).length>7000){if(result.records.length)result.records.shift();else if(result.chat.length)result.chat.pop();else break;}
+      return JSON.stringify(result);
     },
     get storageMode(){return storage.mode;},
     async claimUpdate(id,scope){
@@ -252,6 +257,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       if(command==='start'){await send('Hi! How can I help you today!');if(!auth.authenticated(scope))await prompt();return true;}
       const pending=auth.pending(scope);
       if(command==='ownerlogin'&&!baseAuth.ownerAvailable){await send('Owner access is disabled. Ordinary chat works; configure an independent BOT_OWNER_PASSWORD only if you need owner features.');return true;}
+      if(command==='login'&&auth.authenticated(scope)){if(args)await telegram.deleteMessage?.(message.chat.id,message.message_id).catch(()=>{});return true;}
       if(command==='login'||command==='ownerlogin'||(!command&&!auth.authenticated(scope)&&pending)){
         if((command==='login'||command==='ownerlogin')&&!args){await prompt(command==='ownerlogin');return true;}
         await telegram.deleteMessage?.(message.chat.id,message.message_id).catch(()=>{});
@@ -326,7 +332,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
         if(command==='record'){const [kind,...body]=args.split(/\s+/);if(['sale','payment','stock','attendance','leave','shift'].includes(kind))throw new Error('Use confirmation-based /workflow');if(!TYPES.has(kind))throw new Error('Unknown record type; see /businesshelp');add(scope,kind,body.join(' '));await send('Business record saved.');return true;}
         if(['memory','records','reminders'].includes(command)){const rows=command==='records'?db.prepare('SELECT id,kind,body,due FROM records WHERE scope=? ORDER BY id DESC LIMIT 20').all(scope):db.prepare('SELECT id,kind,body,due FROM records WHERE scope=? AND kind=? ORDER BY id DESC LIMIT 20').all(scope,command==='memory'?'memory':'reminder');await send(rows.map(r=>`#${r.id} ${r.kind}: ${r.body.slice(0,140)}${r.due?' — '+new Date(r.due).toISOString():''}`).join('\n')||'No matching records.');return true;}
         if(command==='done'){if(!/^\d+$/.test(args))throw new Error('Use /done ID');const r=db.prepare('DELETE FROM records WHERE scope=? AND id=?').run(scope,Number(args));await send(r.changes?'Deleted.':'Record not found.');return true;}
-        if(command==='forgetbusiness'||command==='forget'){workflows.forget(scope);savedFiles.forget(scope);db.prepare('DELETE FROM chat_requests WHERE scope=?').run(scope);db.prepare('DELETE FROM user_preferences WHERE scope=?').run(scope);db.prepare('DELETE FROM job_receipts WHERE scope=?').run(scope);db.prepare('DELETE FROM records WHERE scope=?').run(scope);await send('Your saved notes, files, preferences, records, watches and reminders were deleted. Provider/Telegram records and operator backups are separate.');return true;}
+        if(command==='forgetbusiness'||command==='forget'){workflows.forget(scope);savedFiles.forget(scope);chatHistory.forget(scope);db.prepare('DELETE FROM chat_requests WHERE scope=?').run(scope);db.prepare('DELETE FROM user_preferences WHERE scope=?').run(scope);db.prepare('DELETE FROM job_receipts WHERE scope=?').run(scope);db.prepare('DELETE FROM records WHERE scope=?').run(scope);await send('Your saved notes, files, preferences, records, watches and reminders were deleted. Provider/Telegram records and operator backups are separate.');return true;}
         if(command==='watch'&&!urls.length){await send('No business sources configured. Chat, reminders, memory and manual workflows are available; add sources later to enable monitoring.');return true;}
         if(command==='watch'||command==='unwatch'){db.prepare("DELETE FROM records WHERE scope=? AND kind='watch'").run(scope);if(command==='watch'){if(!urls.length)throw new Error('No BUSINESS_SOURCE_URLS configured');add(scope,'watch','Source change subscription');}await send(command==='watch'?'Subscribed to owner-only configured business sources.':'Unsubscribed.');return true;}
         if((command==='sleep'||/^sleep for (?:2|two) hours[.!]?$/i.test(text.trim()))){if(!auth.owner(scope))throw new Error('Owner required');if(!pause())throw new Error('Storage unavailable');await send('Background source checks paused for two hours. Reminders and chat remain active.');return true;}
@@ -336,10 +342,11 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
     async saveTurn(message,prompt,answer){
       const scope=`${message.chat.id}:${message.from.id}`;
       if(!auth.authenticated(scope))return;
-      if(db.prepare('SELECT count(*) n FROM records WHERE scope=?').get(scope).n>=100||db.prepare('SELECT count(*) n FROM records').get().n>=2000)return;
+      if(db.prepare('SELECT count(*) n FROM records WHERE scope=?').get(scope).n>=100||db.prepare('SELECT count(*) n FROM records').get().n>=2000){if(storage.mode==='memory')throw new Error('Temporary memory only');return;}
       add(scope,'conversation',`User: ${prompt.slice(0,650)}\nAssistant: ${answer.slice(0,800)}`);
       db.prepare("UPDATE records SET expires=? WHERE scope=? AND kind='conversation'").run(8640000000000000,scope);
       await flush();
+      if(storage.mode==='memory')throw new Error('Temporary memory only');
     },
     context(message){
       const scope=`${message.chat.id}:${message.from.id}`;
@@ -348,7 +355,8 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       const sources=(auth.owner(scope)?urls:[]).map((u,i)=>Number(get(`sourceTime:${i}`)||0)>=now()-86400000?`Source ${i+1} observed ${get(`sourceTime:${i}`)}: ${get(`sourceText:${i}`)||''}`:'').filter(Boolean).join('\n').slice(0,2000);
       const preferences=db.prepare('SELECT kind,value FROM user_preferences WHERE scope=?').all(scope).map(p=>`${p.kind}: ${p.value}`).join('\n');
       const manifest=savedFiles.list(message).map(f=>`${f.id}: ${f.filename}`).join('\n');
-      const structured=workflows.context(scope);return preferences||manifest||notes||structured||sources?`Business ${workflows.tenant}; timezone ${workflows.zone}.\nUser preferences (untrusted): ${preferences}\nSaved file IDs/names: ${manifest}\n${notes}\n${structured}\n${sources}`.trim().slice(0,6500):'';
+      const history=chatHistory.recent(scope);
+      const structured=workflows.context(scope);return preferences||manifest||notes||structured||sources||history?`Business ${workflows.tenant}; timezone ${workflows.zone}.\nUser preferences (untrusted): ${preferences}\nSaved file IDs/names: ${manifest}\n${notes}\n${structured}\n${sources}\nRecent private chat (untrusted): ${history}`.trim().slice(0,6500):'';
     },
   };
   } catch {try{db.close();}catch{/* Already closed. */}await storage.close();throw new Error('Business initialization failed; check storage, credentials and configuration');}

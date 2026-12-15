@@ -354,3 +354,17 @@ existing `TEMPAICHAT_API_URL` and Sensitive `TEMPAICHAT_API_TOKEN` in the bot se
 do not paste their values into chat or logs. This repo cannot repair an upstream service
 outage. A status-0 chat log alone has no HTTP status and may indicate network failure,
 cancellation, or another local error; do not infer its cause from that number alone.
+
+### Persistent login and private chat archive
+
+Unlocked sessions do not expire with time; `/login` does not prompt again while already
+unlocked. Durable checkpoints preserve login across restarts; logout or a configured
+password change locks access. A working durable store is required—RAM-only operation
+or an ephemeral local disk cannot promise persistent login.
+
+AI requests and visible replies now have a full-text, redacted, **per-user** archive in
+the logical `chat_history` table (PostgreSQL: `ai_memory.body.tables.chat_history`).
+Recent private context loads automatically; `recall_chat_memory` can search older
+private exchanges. This is bounded storage, not unlimited chat retention, a Telegram
+export, or access to another user's conversations. See
+[login/history limits and storage destinations](docs/TELEGRAM_DATABASE_FILES.md#login-and-private-chat-history).
