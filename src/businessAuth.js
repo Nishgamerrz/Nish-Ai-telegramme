@@ -38,7 +38,7 @@ export function createBusinessAuth({db,env,now}){
     if(!member(scope)&&db.prepare('SELECT count(*) n FROM members').get().n>=1000)throw new Error('Member limit');
     db.prepare("INSERT OR IGNORE INTO members VALUES(?,'employee',0)").run(scope);
     if(owner)db.prepare("UPDATE members SET role='owner',approved=1 WHERE scope=?").run(scope);
-    db.prepare('INSERT OR REPLACE INTO auth_sessions VALUES(?,?,?)').run(scope,now()+12*3600000,version);
+    db.prepare('INSERT OR REPLACE INTO auth_sessions VALUES(?,?,?)').run(scope,8640000000000000,version);
     db.prepare('DELETE FROM login_attempts WHERE scope=?').run(scope);
     db.exec('COMMIT');return true;
    }catch(error){db.exec('ROLLBACK');throw error;}

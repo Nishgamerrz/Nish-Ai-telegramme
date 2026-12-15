@@ -306,3 +306,11 @@ message itself cannot be delivered, but a dead transport must not hold chat admi
 forever. Platform outages and provider-side tool failures still require operator checks.
 Startup issues are static codes/messages with a safe phase and observed HTTP status,
 not raw exception text or credentials; see README troubleshooting.
+
+## Current chat-first retention and authentication
+
+The AI-first chat update in README supersedes the earlier 12-hour auth and 7/90-day
+personal-memory descriptions above: new successful sessions have no scheduled expiry;
+logout, credential rotation and revocation still invalidate them. New memory and
+conversation records have no scheduled expiry; existing saved notes/chat snippets are upgraded to the same retention on load. Operational receipts, workflows and source-cache retention remain bounded.
+No unlimited capacity, recall, uptime, or permanent provider-storage guarantee is made.
