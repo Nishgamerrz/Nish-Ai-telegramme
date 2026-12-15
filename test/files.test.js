@@ -8,7 +8,7 @@ it('validates actual UTF-8 bytes and rejects disguised binary, archives, PDF, an
   for (const name of ['a.txt','a.md','a.json','a.csv','a.log','a.py']) {
     assert.equal(parseUploadedFileBuffer({ filename:name, buffer:Buffer.from('hello') }).files[0].content, 'hello');
   }
-  for (const [filename,buffer] of [['a.txt',Buffer.from('%PDF-1.4')],['a.zip',Buffer.from('hello')],['a.pdf',Buffer.from('hello')],['a.txt',Buffer.from([255,254])],['a.txt',Buffer.alloc(300000)]]) {
+  for (const [filename,buffer] of [['a.txt',Buffer.from('%PDF-1.4')],['a.zip',Buffer.from('hello')],['a.pdf',Buffer.from('hello')],['a.txt',Buffer.from([255,254])],['a.txt',Buffer.alloc(2097153)]]) {
     assert.throws(() => parseUploadedFileBuffer({ filename,buffer }));
   }
   const bounded = boundWorkspaceFiles(Array.from({ length:100 },(_,i) => ({ filename:`${i}.txt`, content:'x'.repeat(30000) })));

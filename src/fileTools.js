@@ -1,4 +1,4 @@
-export const MAX_TELEGRAM_FILE_BYTES = 256 * 1024;
+export const MAX_TELEGRAM_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_WORKSPACE_FILES = 20;
 export const MAX_WORKSPACE_TOTAL_CHARS = 24_000;
 export const MAX_SINGLE_FILE_CHARS = 20_000;
@@ -11,7 +11,7 @@ export function guessMediaType(name) {
   return ({ json:'application/json', csv:'text/csv', svg:'image/svg+xml', pdf:'application/pdf', md:'text/markdown' })[getExtension(name)] || 'text/plain';
 }
 export function parseUploadedFileBuffer({ filename, buffer }) {
-  if (!Buffer.isBuffer(buffer) || buffer.length > MAX_TELEGRAM_FILE_BYTES) throw new Error('File exceeds 256 KiB upload limit');
+  if (!Buffer.isBuffer(buffer) || buffer.length > MAX_TELEGRAM_FILE_BYTES) throw new Error('File exceeds 2 MiB upload limit');
   const safe = sanitizeWorkspacePath(filename);
   if (!TEXT.has(getExtension(safe))) throw new Error('Unsupported format: use UTF-8 text, Markdown, JSON, CSV, logs or source text; PDF, images and archives are not supported');
   // MIME/extension never override actual byte validation. No binary or archive parsing.
@@ -21,7 +21,7 @@ export function parseUploadedFileBuffer({ filename, buffer }) {
   try { text = new TextDecoder('utf-8',{ fatal:true }).decode(buffer); } catch { throw new Error('File is not valid UTF-8 text'); }
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) throw new Error('Binary/control data is not supported text');
   if (!text.trim()) throw new Error('File is empty');
-  return { files:[{ filename:safe,content:text }], summaryNote:`Read UTF-8 text file ${safe}. API context is limited to 24,000 characters total.` };
+  return { files:[{ filename:safe,content:text.slice(0,MAX_SINGLE_FILE_CHARS) }], summaryNote:`Read UTF-8 text file ${safe}. Extracted text is limited to 20,000 characters per file and 24,000 characters of initial API context.` };
 }
 export function boundWorkspaceFiles(files) {
   const out = [], seen = new Set(); let chars = 0;

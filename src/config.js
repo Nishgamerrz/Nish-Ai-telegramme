@@ -90,7 +90,7 @@ export function loadConfig(env = process.env) {
 
   return Object.freeze({
     workspaceTtlMs: parseBoundedInt(env.WORKSPACE_TTL_SECONDS, 900, 60, 900, "WORKSPACE_TTL_SECONDS") * 1000,
-    uploadMaxBytes: parseBoundedInt(env.UPLOAD_MAX_BYTES, 262144, 1024, 262144, "UPLOAD_MAX_BYTES"),
+    uploadMaxBytes: parseBoundedInt(env.UPLOAD_MAX_BYTES, 2097152, 1024, 2097152, "UPLOAD_MAX_BYTES"),
     workspaceChatBytes: parseBoundedInt(env.WORKSPACE_CHAT_BYTES, 524288, 262144, 524288, "WORKSPACE_CHAT_BYTES"),
     workspaceTotalBytes: parseBoundedInt(env.WORKSPACE_TOTAL_BYTES, 8388608, 524288, 8388608, "WORKSPACE_TOTAL_BYTES"),
     globalRateLimit: parseBoundedInt(env.GLOBAL_RATE_LIMIT_PER_MINUTE, 30, 1, 60, "GLOBAL_RATE_LIMIT_PER_MINUTE"),

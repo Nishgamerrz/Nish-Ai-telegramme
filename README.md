@@ -216,3 +216,13 @@ text ZIP/TAR/GZIP; existing PDF/DOCX and configured vision remain supported. Man
 legacy/proprietary formats and audio/video are **stored originals only, not AI-readable**.
 This section supersedes earlier blanket statements that uploads are RAM-only or that
 all archives/office spreadsheets are unsupported. The stateless API remains stateless.
+
+
+### JPG reading and larger uploads
+
+Images now fall back to **local English OCR**, without a vision key, to read visible
+text into the workspace. General image understanding still needs configured vision.
+Upload cap/default is **2 MiB**; replace an old Suga `UPLOAD_MAX_BYTES=262144` with
+`2097152` (or remove it) and redeploy. Existing smaller overrides are honored.
+Reupload an old unreadable original to attach newly extracted text. See
+[FILE_SUPPORT](docs/FILE_SUPPORT.md) for OCR, pixel, memory and storage limits.

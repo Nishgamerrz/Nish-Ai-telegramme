@@ -249,7 +249,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
         }
         if(['watch','sleep'].includes(command)&&!auth.owner(scope))throw new Error('Owner required');
         if(command==='businesshelp'||command==='privacy'||command==='help'||command==='export'){await send('Just chat with me. Ask me to remember a note or remind you after a specific interval. Saved notes and chat snippets stay until deleted, within storage quotas. Reminders require this service to be running. Temporary storage is lost on restart. Use /forget to delete saved personal data and /logout to lock.');return true;}
-        const action=!command?parseChatAction(rawText??text):null;
+        const action=(!command||['ask','chat'].includes(command))&&!message.document&&!message.photo?parseChatAction(command?args:(rawText??text)):null;
         if(action){
           if(action.type==='clarify'){await send(action.message);return true;}
           add(scope,action.type==='reminder'?'reminder':'memory',redact(action.body),action.type==='reminder'?now()+action.delay:0);

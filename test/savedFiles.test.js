@@ -12,7 +12,8 @@ test('saved original bytes, extracted workspace and explicit preferences survive
  try{
  app=await createBusiness({env,telegram});await call(1,'/login fake-pass','login','fake-pass');await call(2,'/login fake-pass','login','fake-pass');
  const file={filename:'note.txt',buffer:Buffer.from('invoice twenty five'),files:[{filename:'note.txt',content:'invoice twenty five'}]};
- const id=await app.savedFiles.save(message(1),file);assert.equal(await app.savedFiles.save(message(1),file),id);assert.equal(app.savedFiles.list(message(1)).length,1);
+ const originalId=await app.savedFiles.save(message(1),{...file,files:[]});assert.equal(app.savedFiles.load(message(1)).length,0);
+ const id=await app.savedFiles.save(message(1),file);assert.equal(id,originalId);assert.equal(await app.savedFiles.save(message(1),file),id);assert.equal(app.savedFiles.list(message(1)).length,1);
  assert.equal(app.savedFiles.list(message(2)).length,0);assert.throws(()=>app.savedFiles.get(message(2),id));
  await call(1,'call me Bro');await call(1,'reply in short sentences');await app.close();app=await createBusiness({env,telegram});
  assert.equal(app.savedFiles.get(message(1),id).buffer.toString(),'invoice twenty five');assert.match(app.savedFiles.load(message(1))[0].content,/twenty five/);
@@ -27,7 +28,7 @@ test('saved file byte/count limits reject visibly and unauthenticated access fai
  try{
  assert.throws(()=>app.savedFiles.list(message(1)),/Unlock/);
  await app.handle({message:message(1),command:'login',args:'fake-pass',send:async()=>{}});
- await assert.rejects(()=>app.savedFiles.save(message(1),{filename:'big.bin',buffer:Buffer.alloc(262145)}),/limit/);
+ await assert.rejects(()=>app.savedFiles.save(message(1),{filename:'big.bin',buffer:Buffer.alloc(2097153)}),/limit/);
  for(let i=0;i<20;i++)await app.savedFiles.save(message(1),{filename:`${i}.txt`,buffer:Buffer.from(String(i))});
  await assert.rejects(()=>app.savedFiles.save(message(1),{filename:'extra.txt',buffer:Buffer.from('extra')}),/quota/);
  assert.equal(app.savedFiles.list(message(1)).length,20);
