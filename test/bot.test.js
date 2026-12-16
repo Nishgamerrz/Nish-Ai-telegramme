@@ -5,7 +5,7 @@ import { createConcurrencyLimiter, createUserRateLimiter } from "../src/rateLimi
 import { chunkTelegramMessage } from "../src/telegramClient.js";
 import { createAppServer } from "../src/server.js";
 
-function harness(streamChat,settings={}) {
+function harness(streamChat,settings={},dependencies={}) {
   const calls = [], documents = [], sent = [], edits = [];
   const telegram = {
     sendMessage: async (id, text) => { sent.push(text); return { message_id: sent.length }; },
@@ -17,6 +17,7 @@ function harness(streamChat,settings={}) {
     rateLimiter: createUserRateLimiter({ maxPerMinute: 20 }),
     concurrencyLimiter: createConcurrencyLimiter({ maxConcurrent: 2 }),
     botInfo: { id: 42, username: "testbot" },
+    ...dependencies,
     aiClient: { streamChat: async args => {
       calls.push(args);
       if(streamChat)return streamChat(args);
@@ -281,5 +282,17 @@ it('stale SVG conversion errors cannot replace an unrelated weather answer or ru
   assert.match(h.edits.at(-1),/cannot verify the current temperature/);
   assert.doesNotMatch(h.edits.at(-1),/old.jpg|convert|valid SVG|What would you like/);
   assert.equal(h.documents.length,0);
+ }finally{h.bot.close();}
+});
+
+it('resource pressure defers AI tasks while start and cancellation remain available',async()=>{
+ let allowed=false;
+ const h=harness(async()=>({content:'Recovered.'}),{}, {resourceBudget:{check:()=>({allowed})}});
+ try{
+  await h.update('Read the attached file');assert.equal(h.calls.length,0);
+  assert.match(h.sent.at(-1),/No new AI\/file task was started/);
+  await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
+  await h.update('/cancel');assert.match(h.sent.at(-1),/Cancelled/);
+  allowed=true;await h.update('Hello');assert.equal(h.calls.length,1);
  }finally{h.bot.close();}
 });

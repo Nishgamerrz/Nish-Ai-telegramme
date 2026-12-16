@@ -536,3 +536,33 @@ remains, the bot truthfully reports an unrelated upstream response rather than
 asking the generic “What would you like to know or change?”. Server-side tools
 still require the API service to enforce intent before execution; client output
 filtering cannot undo a server-side tool that has already run.
+
+### Suga resource pressure and automatic file memory
+
+New AI requests and heavy parser/raster jobs check available container limits.
+On cgroup v2, admission uses whole-container memory usage and CPU-time deltas
+(including worker processes), normalized to the CPU quota, including fractional
+CPUs. Otherwise it falls back to process RSS/constrained memory and process CPU.
+`RESOURCE_MEMORY_PERCENT=85` and `RESOURCE_CPU_PERCENT=95` set the admission
+thresholds (50–99). Checks happen on work admission, not in a busy polling loop.
+Pressure defers new work with a retry message; it does not delete saved memory,
+kill active requests, resize Suga resources, or guarantee against a sudden OOM.
+Existing single-heavy-media-job and bounded chat concurrency limits still apply.
+CPU recovery is sampled on subsequent checks; no autonomous AI loop is started.
+
+Supported uploads are already read on arrival and their original bytes plus
+bounded extraction saved to that authenticated user's file memory, subject to
+storage health and quotas. Failures are reported rather than claimed as saved.
+Database mirroring remains opt-in (`AI_MEMORY_DATABASE_MIRROR=true`). Unrelated
+questions deliberately do not load old files. Explicitly request a saved file to
+read it again. This is event-driven file processing, not continuous scanning of
+Suga's host filesystem or other users' files. There is no always-running local
+model: AI responses use the configured API, and suspension stops processing.
+
+A lone Telegram polling failure with backoff is recoverable and is not proof of
+a crash. SIGTERM means a requested process stop (e.g. deployment/restart); these
+logs alone cannot identify who requested it or prove an OOM. Check Suga's restart
+reason and memory chart. SQLite's experimental warning and npm's deprecated
+production-config warning are not application failures. Use the platform's
+`--omit=dev` install setting where supported. Never suppress diagnostic warnings
+to claim stability. Keep the Telegram chat password distinct from service tokens.
