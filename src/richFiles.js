@@ -26,12 +26,12 @@ export async function parseRichUpload({filename,buffer,signal}){
 }
 export async function rasterizeArtifact(file,{pdf=false}={}){
   if(file.mediaType!=='image/svg+xml')return file;
-  const source=file.buffer.toString('utf8');
+  const source=file.buffer.toString('utf8').replace(/&nbsp;/g,'&#160;');
   validateSvg(source);
   return withMediaBudget(async()=>{
   const {default:sharp}=await import('sharp');
   sharp.cache(false);sharp.concurrency(1);
-  const buffer=await sharp(file.buffer,{limitInputPixels:4000000}).resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).png().timeout({seconds:4}).toBuffer();
+  const buffer=await sharp(Buffer.from(source),{limitInputPixels:4000000}).resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).png().timeout({seconds:4}).toBuffer();
   if(buffer.length>900000){buffer.fill(0);throw new Error('Image too large');}
   if(pdf){
    try{

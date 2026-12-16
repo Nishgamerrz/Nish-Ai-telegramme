@@ -50,11 +50,12 @@ when explicitly requested. URLs/credentials never go into that preview.
 
 ## Actual storage contract and authority
 
-Supported source: this bot's owned `public.files` table, with columns
-`tenant,scope,id,filename,raw,extracted,bytes,created,ordinal`. Remaining version3
+Supported source: this bot's owned `public.ai_database` table, with columns
+`tenant,scope,id,filename,content,byte_length,sha256,extracted,bytes,created,ordinal`. Remaining version3
 state is stored in `public.ai_memory(tenant,revision,body)`; files are not in its body.
 Legacy `public.nish_checkpoints` tenant rows migrate automatically and transactionally.
-`raw` is original base64 bytes, `extracted` is a JSON string of text workspace files.
+`content` is original PostgreSQL BYTEA, `extracted` is a JSON string of text workspace files.
+Working snapshots still use base64 internally; see [BYTEA migration details](POSTGRES_BYTE_STORAGE.md).
 Tenant is the configured BUSINESS_ID/default. This is NOT an importer for arbitrary
 sales SQL tables, a separate web app's unrelated file schema or any database on Vercel.
 No schema discovery across private tables or arbitrary SELECT execution is enabled.
@@ -116,8 +117,8 @@ legacy row. Successful migration removes only that tenant's old checkpoint row; 
 not drop the legacy table or touch another tenant. A legacy row plus a new ai_memory row
 for the same tenant is ambiguous and blocks operation rather than guessing a winner.
 
-New tables receive the ownership comment `nish-telegram-storage-v1`. Any existing table
-without that exact marker is rejected, even if its columns look similar. Do not add the
+The memory table uses ownership comment `nish-telegram-storage-v1`; `ai_database`
+uses `nish-telegram-byte-files-v1`. Existing target tables without the expected marker are rejected, even if its columns look similar. Do not add the
 marker to another app's tables to bypass this protection. Incompatible schemas or revoked
 permissions fail safely; startup uncertainty blocks durable overwrites. No other app's
 files are automatically imported. File replacement/deletion and memory revision updates
@@ -147,7 +148,7 @@ visible replies**, including pending/interrupted request state, not just the ear
 650/800-character conversation summaries. It is checkpointed automatically into
 PostgreSQL **`public.ai_memory.body.tables.chat_history`** when a database is the chosen
 write tier, or into the local SQLite checkpoint when local storage wins. Files remain
-in `public.files`. This does not force replication to PostgreSQL while local is healthy.
+in `public.ai_database` as BYTEA rows. This does not force replication to PostgreSQL while local is healthy.
 Existing historical snippets are preserved; text never previously saved cannot be
 reconstructed. Password commands, Telegram UI/status messages, tool diagnostics,
 hidden reasoning and all Telegram message history are not a chat export.
@@ -165,3 +166,23 @@ No user can request another user's private chats/memory via a prompt or a suppli
 scope/ID, even with the same bot password. Cross-user sharing needs a separate explicit,
 authorized sharing feature; none is added here. Autonomous retrieval stays within the
 requesting user's authorization and does not permit automatic sensitive mutations.
+
+
+## Select and pin a relevant file
+
+`pin_file` accepts exactly one `{id}` or `{filename}`, optionally `database`.
+The AI may choose a relevant owned file during a current file-related request, or after
+searching a database explicitly selected by the user. The app rejects unrelated greetings,
+foreign scopes/extra arguments, ambiguous filenames, deleted files, another database
+or inaccessible selected sources. Up to three unique files may be offered per turn.
+Repeated pins of the same ID only show one button. No file bytes are sent by pinning;
+this is a download card, not a permanent Telegram chat pin. Clicking it rechecks current
+private-chat authentication and ownership and retrieves the saved original.
+
+For Neon, configure the same PostgreSQL URL aliases documented above on the bot service.
+Ask “find sales in database 1”; the existing scoped `search_database_files` tool queries
+`ai_database` filename/extracted text with parameterized SQL and current-owned IDs.
+`pin_file` with a selected database verifies the source's bytes against the current
+owned file before presenting the card; it does not silently substitute another source.
+The button downloads the current authorized saved original, not an arbitrary live SQL row.
+Other apps' tables/identities are not automatically imported. No bucket is used.

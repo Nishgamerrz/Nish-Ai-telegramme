@@ -48,16 +48,20 @@ export function artifactToTelegramBuffer(artifact) {
   if (!artifact || typeof artifact.content !== 'string' || artifact.content.length > 900000 || typeof artifact.filename !== 'string') return null;
   const filename = sanitizeWorkspacePath(artifact.filename);
   if (filename.endsWith('.design.json')) return null;
-  const ext = getExtension(filename), mediaType = String(artifact.mediaType || guessMediaType(filename)).split(';')[0];
-  const isPdf = ext === 'pdf' && mediaType === 'application/pdf';
-  const isSvg = ext === 'svg' && mediaType === 'image/svg+xml';
-  if (!isPdf && !isSvg && !(TEXT.has(ext) && (/^text\/[a-z0-9.+-]+$/.test(mediaType) || ['application/json','application/xml','application/javascript','application/sql'].includes(mediaType)))) return null;
-  if (isPdf) {
-    if (artifact.encoding !== 'base64' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(artifact.content)) return null;
-  } else if (artifact.encoding && !['utf8','utf-8'].includes(artifact.encoding)) return null;
-  const generatedContent=isPdf?artifact.content:cleanGeneratedText(artifact.content);
-  const buffer = Buffer.from(generatedContent,isPdf ? 'base64' : 'utf8');
-  if (!buffer.length || buffer.length > 900000 || (isPdf && buffer.subarray(0,5).toString() !== '%PDF-')) { buffer.fill(0); return null; }
-  if (isSvg && (!/<svg[\s>]/i.test(artifact.content) || /<script|<foreignObject|\bon\w+\s*=|javascript:/i.test(artifact.content))) { buffer.fill(0); return null; }
+  const ext=getExtension(filename),declared=String(artifact.mediaType||guessMediaType(filename)).split(';')[0].trim().toLowerCase();
+  const mediaType=ext==='svg'&&['image/svg+xml','text/plain','application/octet-stream'].includes(declared)?'image/svg+xml':ext==='pdf'&&declared==='application/octet-stream'?'application/pdf':declared;
+  const isPdf=ext==='pdf'&&mediaType==='application/pdf',isSvg=ext==='svg'&&mediaType==='image/svg+xml';
+  if(!isPdf&&!isSvg&&!(TEXT.has(ext)&&(/^text\/[a-z0-9.+-]+$/.test(mediaType)||['application/json','application/xml','application/javascript','application/sql'].includes(mediaType))))return null;
+  const encoding=artifact.encoding||'utf8';let content=artifact.content,decoded;
+  if(encoding==='base64'){
+    if(!isPdf&&!isSvg)return null;
+    content=content.replace(/[ \t\r\n]/g,'');
+    if(!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(content))return null;
+    decoded=Buffer.from(content,'base64');
+    if(isSvg){try{content=new TextDecoder('utf-8',{fatal:true}).decode(decoded);}catch{decoded.fill(0);return null;}decoded.fill(0);decoded=null;}
+  }else if(isPdf||!['utf8','utf-8'].includes(encoding))return null;
+  const buffer=isPdf?decoded:Buffer.from(cleanGeneratedText(content),'utf8');
+  if(!buffer.length||buffer.length>900000||(isPdf&&buffer.subarray(0,5).toString()!=='%PDF-')){buffer.fill(0);return null;}
+  if(isSvg&&(!/<(?:[A-Za-z_][\w.-]*:)?svg[\s>]/i.test(content)||/<script|<foreignObject|\bon\w+\s*=|javascript:/i.test(content))){buffer.fill(0);return null;}
   return { filename,mediaType,buffer };
 }

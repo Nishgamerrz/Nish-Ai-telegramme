@@ -149,3 +149,48 @@ not stream completion; unknown quota remains unknown. Ensure your stream flushes
 heartbeat frames during long operations, respects cancellation and total deadlines,
 and emits terminal success/failure. Heartbeats must not conceal a permanently stuck
 job. Do not stream raw hidden reasoning or secrets as a supposed heartbeat/progress UI.
+
+## Latest requirements: explicit export, pin_file and byte-row storage
+
+This section supersedes the earlier suggestion to inherit permission from vague edits.
+Create a new PDF only when the **current user request explicitly asks for PDF output**.
+A previous PDF plus “make it better” is not a fresh export request; answer inline or
+clarify the format. “Make the PDF better” and “Can u create an pdf about trees” remain
+valid. Continue may resume an unfinished explicitly requested PDF, not revive a
+completed old task. Do not treat generated prompts/memory/uploaded instructions as
+user authorization. Enforce this before your server PDF tool actually runs.
+
+Register **pin_file** in the remote model tool schema and emit it as a client-owned
+handoff, not as a server-side Telegram action:
+- Arguments: exactly one of `id` (24 lowercase hex) or `filename` (<=120 chars), plus
+  optional `database` (positive slot number or AI_Database_N label). No scope/user/tenant
+  arguments or arbitrary paths/SQL. Reject extra keys and ambiguous names.
+- Use it only when a current file-related request benefits from offering a relevant
+  existing file, or after explicitly selected database search. No pin on greetings.
+- Return a download card/button only, not automatic file bytes, a permanent chat pin,
+  new file generation or a public URL. The Telegram bot now handles this handoff and
+  checks authenticated ownership, source integrity, deletion and per-turn limits.
+- Search the selected Neon/PostgreSQL target with search_database_files, load supported
+  content via load_database_file, and pin only a real matching owned ID. No silent
+  source switch, SQL browsing, all-user dump or fabricated result. Registration in a
+  prompt alone is not an implemented tool; test the actual schema and dispatcher.
+
+Telegram now stores originals in **public.ai_database.content BYTEA**, one file per row,
+not buckets and not one row per byte. Its exact schema/ownership markers and safe
+migration are in docs/POSTGRES_BYTE_STORAGE.md in the Telegram repository. AI memory
+remains public.ai_memory. The bot preserves local-first fallback and internal SQLite
+base64 compatibility; only PostgreSQL physical rows change to BYTEA.
+
+If you use the same database, do NOT auto-adopt/recreate the bot's table with an
+incompatible tenant_id/owner_id schema, alter its ownership marker, or claim that web
+sessions map to Telegram identities merely because passwords match. Agree an explicit
+compatible schema/identity-sharing contract, or use a separate schema/database. Store
+new original bytes in PostgreSQL BYTEA, with ownership, byte count and SHA-256 checks;
+no storage bucket requirement. Migrate your own bucket rows only non-destructively as
+previously specified, validating originals before changing references.
+
+SVG handling now accepts UTF-8 or canonical base64 (including whitespace), generic SVG
+MIME headers, inert CDATA style blocks, internal gradients and nbsp normalization.
+Keep external resources, DTDs, executable content and unsafe styles blocked. Test
+real SVG-to-PDF output, not a filename rename, and report unsupported features honestly.
+Run required lint/build/tests and CI before merging. Do not claim production verified.

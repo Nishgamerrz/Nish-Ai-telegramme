@@ -156,8 +156,8 @@ it('accepts colloquial PDF requests and redesign follow-ups without an owner exc
  try{
   await h.update('Can u create an pdf about trees');assert.equal(h.documents.length,1);
   await h.update('Brorororo make it much cooler and better gui in pdf brooo');assert.equal(h.documents.length,2);
-  await h.update('Make it better');assert.equal(h.documents.length,3);
-  await h.update('Improve it again');assert.equal(h.documents.length,4);
+  await h.update('Make it better in the PDF');assert.equal(h.documents.length,3);
+  await h.update('Improve the PDF again');assert.equal(h.documents.length,4);
   await h.update('Hello');assert.equal(h.documents.length,4);
   assert.ok(h.edits.every(s=>!/unsolicited|withheld|blocked/i.test(s)));
   await h.update('Create an pdf about trees',{from:{id:12}});assert.equal(h.documents.length,5);
@@ -199,4 +199,14 @@ it('What can u do automatically reconnects once without showing a stalled error'
  let attempts=0;
  const h=harness(async args=>{attempts++;if(attempts===1)return new Promise(()=>{});return{content:'I can answer questions and help with files.'};},{requestIdleTimeoutMs:20,requestTotalTimeoutMs:2000});
  try{await h.update('What can u do');assert.equal(attempts,2);assert.match(h.edits.at(-1),/I can answer questions/);assert.ok([...h.sent,...h.edits].every(s=>!/Reply stalled|use \/providers/.test(s)));}finally{h.bot.close();}
+});
+
+it('a completed PDF never turns a vague edit or greeting into a new file export',async()=>{
+ const h=harness(async args=>{args.onArtifact({filename:'again.svg',mediaType:'image/svg+xml',content:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="green"/></svg>'});return{content:'Inline answer.'};});
+ try{
+  await h.update('Create a PDF about trees');assert.equal(h.documents.length,1);
+  await h.update('Make it better');assert.equal(h.documents.length,1);
+  await h.update('Hello');assert.equal(h.documents.length,1);
+  await h.update('Can u create an pdf about trees');assert.equal(h.documents.length,2);
+ }finally{h.bot.close();}
 });

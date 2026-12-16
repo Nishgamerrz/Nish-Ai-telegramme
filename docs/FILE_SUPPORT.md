@@ -10,7 +10,7 @@ The existing storage checkpoint contains these tables alongside business state:
 One database is enough (`DATABASE_URL`); no second database is required.
 
 Tables are created automatically in the working SQLite database. PostgreSQL stores
-original base64 bytes and extracted text in **`public.files`**, and the remaining
+original BYTEA bytes and extracted text in **`public.ai_database`**, and the remaining
 version3 state (including notes, preferences, auth, reminders and receipts) in
 **`public.ai_memory`**. This is not unlimited object storage, a per-user database or
 replication to every configured database. Only the first writable tier receives a changed checkpoint; all configured

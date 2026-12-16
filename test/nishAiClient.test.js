@@ -322,3 +322,14 @@ describe('bounded initial gateway recovery',()=>{
   await assert.rejects(()=>ai.streamChat({messages,signal:controller.signal}));assert.equal(calls,1);
  });
 });
+it('dispatches the pin_file handoff and returns its real application result',async()=>{
+ let calls=0,executed;
+ const client=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fake-test-only',fetchImpl:async(url,init)=>{
+  const body=JSON.parse(init.body);calls++;
+  if(calls===1)return sseResponse([{type:'handoff',continuation:[{role:'assistant',content:'select file'}],calls:[{id:'pin',callId:'pin_one',name:'pin_file',args:{id:'a'.repeat(24)}}]}]);
+  assert.equal(body.clientToolResults[0].name,'pin_file');assert.equal(body.clientToolResults[0].ok,true);
+  return sseResponse([{type:'content',delta:'File available below.'},{type:'done'}]);
+ }});
+ await client.streamChat({messages:[{role:'user',content:'Show my report file'}],executeTool:async call=>{executed=call;return {ok:true,content:'Download button shown'};}});
+ assert.equal(executed.name,'pin_file');assert.equal(calls,2);
+});

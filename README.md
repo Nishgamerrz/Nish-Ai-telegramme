@@ -306,7 +306,7 @@ Configure `AI_DATABASE_URL_1`, `AI_DATABASE_URL_2`, etc. as Sensitive variables 
 has no small target-count cap; query/turn/storage limits still apply. Existing
 `DATABASE_URL` is slot1 and must match `AI_DATABASE_URL_1` if both are set.
 
-PostgreSQL auto-creates `public.files` for uploads and `public.ai_memory` for other
+PostgreSQL auto-creates `public.ai_database` for uploads and `public.ai_memory` for other
 state, with transactional legacy-checkpoint migration and unowned-table protection.
 Only this bot's schema and currently owned saved files are readable; no
 arbitrary SQL/table browsing or silent other-database fallback. File bytes and ownership
@@ -395,10 +395,10 @@ separate Web/API-manager work; no website code is changed in this repository.
 ### Natural PDF edits and temporary thinking status
 
 PDF intent accepts colloquial requests such as “Can u create an pdf about trees” and
-“Bro make it much cooler and better gui in pdf.” A clear immediate edit (“make it
-better”) can continue the current completed PDF task in the same user's active context;
-a greeting or new unrelated request does not inherit PDF permission. After context is
-lost, name the PDF explicitly. The behavior is the same for all authorized users.
+“Bro make it much cooler and better gui in pdf.” Fresh PDF output now requires explicit PDF intent in the current request. Say
+“make the PDF better,” not just “make it better.” A previous PDF task does not grant
+permission for a new export. Continue can resume an explicitly requested unfinished PDF,
+not a completed older task. The behavior is the same for all authorized users.
 The confusing “unsolicited PDF … withheld” notice is removed; greetings stay greetings.
 
 During an active reply, Telegram shows **AI thinking… Ns**, visible streamed answer
@@ -480,3 +480,25 @@ If recovery also fails, the bot reports an honest failure instead of pretending 
 response headers, not a successfully completed stream. Unknown quota/credits are not
 proof of quota exhaustion, nor proof of spare capacity. Production upstream stalls
 still require upstream diagnosis when automatic recovery cannot complete the reply.
+
+
+### PostgreSQL byte rows and selective file cards
+
+New PostgreSQL uploads use **`public.ai_database`** with original bytes in **`content BYTEA`**,
+length and SHA-256 integrity fields, tenant/user scope and extracted text. AI memory stays
+in `public.ai_memory`. The adapter safely migrates this bot's older base64 `public.files`
+rows and legacy checkpoints per tenant, inside one transaction; unrelated tables are
+untouched and schema/authority conflicts fail safely. This bot uses no storage bucket.
+See [schema, migration and local-first limits](docs/POSTGRES_BYTE_STORAGE.md).
+
+`pin_file` offers a relevant authorized saved file as a clickable download card without
+automatically sending its bytes. It can be used after selected-source Neon/PostgreSQL
+search; source/ownership are verified by the app, not supplied by the model. It is not
+a permanent Telegram pin, public share, or access to all database tables. The upstream
+agent must register this tool for the remote model using the
+[updated handoff](docs/UPSTREAM_WEB_API_FIX_PROMPT.md).
+
+SVG artifact decoding now accepts validated base64 as well as UTF-8, normalizes generic
+SVG MIME headers, permits inert CDATA style text and normalizes `&nbsp;` before rendering.
+Scripts, external resources/DTD and unsafe CSS remain blocked. Malformed or unsupported
+SVGs can still fail; no claim of universal rendering or live deployment verification.
