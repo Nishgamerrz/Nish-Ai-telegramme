@@ -368,3 +368,26 @@ Recent private context loads automatically; `recall_chat_memory` can search olde
 private exchanges. This is bounded storage, not unlimited chat retention, a Telegram
 export, or access to another user's conversations. See
 [login/history limits and storage destinations](docs/TELEGRAM_DATABASE_FILES.md#login-and-private-chat-history).
+
+### PDF output must be requested in the current turn
+
+Telegram now enforces a conservative current-request PDF policy, not just a prompt
+suggestion. Explicit creation/export requests such as “Make a trees PDF” permit a PDF;
+greetings, incomplete requests, reading an existing PDF, old conversation history,
+quoted replies and uploaded contents do not. “No PDF” disables PDF output. Ambiguous
+phrasing may need a clear “Create a PDF …” request. A plain “Continue” inherits PDF
+permission only from the latest genuinely interrupted PDF request, never a completed
+older task. One PDF is accepted by default; explicitly requesting multiple PDFs permits
+up to four within existing artifact limits. Extra PDFs are withheld.
+
+Unrequested PDF artifacts are not sent/saved; recognized unsolicited PDF-creation
+claims/tool statuses are withheld rather than presented as success. Saved-file AI
+handoffs and automatic download buttons require an explicit current delivery request
+(or, for buttons, permitted PDF generation). Direct authenticated file callbacks and
+existing file-list/download commands still work. Accepted explicit PDFs still receive
+working download buttons. No quota or upload-size limits are removed.
+
+This guard cannot stop a remote API's internal tools from running before returning
+stream events. The upstream agent must enforce generation intent before its own PDF
+tool executes. See [the upstream handoff](docs/UPSTREAM_WEB_API_FIX_PROMPT.md) for the
+separate Web/API-manager work; no website code is changed in this repository.
