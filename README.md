@@ -521,3 +521,18 @@ not the old generic “What would you like to know or change?” replacement. Un
 file bytes remain blocked. Capability questions do not execute client tools just because
 the provider proposes one. Explanations must not claim a command ran or promise native
 XLSX creation, video-frame interpretation or JavaScript/Lua execution this client lacks.
+
+### Current-turn context isolation
+
+Standalone questions (including current-weather questions) do not replay the
+previous task conversation, recent archived chat, saved-file manifest or stale
+workspace uploads. Explicit references/follow-ups, current attachments and
+selected-database reads retain their relevant bounded context. Durable notes are
+not deleted. Cached conversation turns contain plain user/assistant text, not
+previous application instructions or attachment dumps. Unrequested client PDF
+conversion calls are denied; stale SVG conversion errors are removed from inline
+answers without discarding useful current-question text. If no useful text
+remains, the bot truthfully reports an unrelated upstream response rather than
+asking the generic “What would you like to know or change?”. Server-side tools
+still require the API service to enforce intent before execution; client output
+filtering cannot undo a server-side tool that has already run.

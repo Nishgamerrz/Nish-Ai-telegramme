@@ -27,11 +27,10 @@ export function capabilityKind(request){
  return null;
 }
 export const isCapabilitiesRequest=request=>capabilityKind(request)!==null;
-const staleConversionError=text=>/\b(?:cannot|can't|unable|sorry)\b[^!?\n]{0,150}\bconvert\b[^!?\n]{0,150}\bsvg\b|\b(?:need|require)\b[^!?\n]{0,60}\bvalid svg\b/i.test(text);
+const staleConversionError=text=>/\b(?:cannot|can't|unable|sorry)\b[^!?\n]{0,150}\bconvert\b[^!?\n]{0,150}\bsvg\b|\b(?:need|require)\b[^!?\n]{0,60}\bvalid svg\b|\bnot (?:a |an )?valid svg\b|\b(?:cannot|can't)\b[^!?\n]{0,100}\bconvert\b[^!?\n]{0,60}\bpdf\b/i.test(text);
 export function inlineReplyWithoutPdfClaims(text,request){
  if(!String(text||'').trim())return '';
- const kind=capabilityKind(request);
- const clean=String(text||'').split('\n').map(line=>line.split(/(?<=[.!?])\s+(?=[A-Z])/u).filter(sentence=>!pdfClaim(sentence)&&!(['general','curl'].includes(kind)&&staleConversionError(sentence))&&!/^\s*(?:Tools? used:\s*)?create_pdf_file\b/i.test(sentence)).join(' ')).filter(line=>!/^\s*Tools? used:.*\bcreate_pdf_file\b/i.test(line)).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+ const clean=String(text||'').split('\n').map(line=>line.split(/(?<=[.!?])\s+(?=[A-Z])/u).filter(sentence=>!pdfClaim(sentence)&&!(!telegramOutputPolicy(request).files&&staleConversionError(sentence))&&!/^\s*(?:Tools? used:\s*)?create_pdf_file\b/i.test(sentence)).join(' ')).filter(line=>!/^\s*Tools? used:.*\bcreate_pdf_file\b/i.test(line)).join('\n').replace(/\n{3,}/g,'\n\n').trim();
  return clean||withheldPdfReply(request);
 }
 export function withheldPdfReply(request){
@@ -39,5 +38,12 @@ export function withheldPdfReply(request){
  if(isCapabilitiesRequest(request))return 'I can answer questions, explain and rewrite text, help with code, and analyze supported uploaded documents and spreadsheets. I can offer your authorized saved files and create supported files when you ask. Web and image features depend on the available services. The virtual CLI does not execute uploaded programs.';
  return /^(?:hi|hello|hey|hello\s+ooo)[.!\s]*$/i.test(String(request).trim())
   ? 'Hi! How can I help you today?'
-  : 'What would you like to know or change?';
+  : 'The AI returned an unrelated file-generation response instead of answering your current question. No PDF was requested or delivered. Please retry your current question.';
+}
+
+// Explicit references retain bounded conversation/file context; standalone questions do not.
+export function usesPriorTaskContext(request){
+ const text=String(request||'').trim();
+ if(/\b(?:it|its|that|this|those|these|them|previous|above|earlier|attached|uploaded|file|document|pdf|svg|continue|resume|again|instead)\b/i.test(text))return true;
+ return !/^(?:(?:bro+[ro]*|please|hello|hi|hey)[,!.\s]+)*(?:what|who|when|where|why|how|can|could|tell|search|find|look up)\b|\b(?:weather|temperature|temp)\b/i.test(text);
 }

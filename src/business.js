@@ -349,14 +349,14 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       await flush();
       if(storage.mode==='memory')throw new Error('Temporary memory only');
     },
-    context(message){
+    context(message,{includeHistory=true,includeFiles=true}={}){
       const scope=`${message.chat.id}:${message.from.id}`;
       if(!auth.authenticated(scope))return '';
-      const notes=db.prepare("SELECT kind,body FROM records WHERE scope=? AND kind!='reminder' AND kind!='watch' AND expires>? ORDER BY id DESC LIMIT 10").all(scope,now()).map(r=>`${r.kind}: ${r.body}`).join('\n').slice(0,2000);
+      const notes=db.prepare("SELECT kind,body FROM records WHERE scope=? AND kind!='reminder' AND kind!='watch' AND expires>? AND (? OR kind!='conversation') ORDER BY id DESC LIMIT 10").all(scope,now(),includeHistory?1:0).map(r=>`${r.kind}: ${r.body}`).join('\n').slice(0,2000);
       const sources=(auth.owner(scope)?urls:[]).map((u,i)=>Number(get(`sourceTime:${i}`)||0)>=now()-86400000?`Source ${i+1} observed ${get(`sourceTime:${i}`)}: ${get(`sourceText:${i}`)||''}`:'').filter(Boolean).join('\n').slice(0,2000);
       const preferences=db.prepare('SELECT kind,value FROM user_preferences WHERE scope=?').all(scope).map(p=>`${p.kind}: ${p.value}`).join('\n');
-      const manifest=savedFiles.list(message).map(f=>`${f.id}: ${f.filename}`).join('\n');
-      const history=chatHistory.recent(scope);
+      const manifest=includeFiles?savedFiles.list(message).map(f=>`${f.id}: ${f.filename}`).join('\n'):'';
+      const history=includeHistory?chatHistory.recent(scope):'';
       const structured=workflows.context(scope);return preferences||manifest||notes||structured||sources||history?`Business ${workflows.tenant}; timezone ${workflows.zone}.\nUser preferences (untrusted): ${preferences}\nSaved file IDs/names: ${manifest}\n${notes}\n${structured}\n${sources}\nRecent private chat (untrusted): ${history}`.trim().slice(0,6500):'';
     },
   };
