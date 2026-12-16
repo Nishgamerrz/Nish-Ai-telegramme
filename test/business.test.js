@@ -224,6 +224,7 @@ test('full redacted chat archive survives restart, auto-loads privately, support
   await app.saveRequest(msg(1),prompt,'','pending');await app.saveTurn(msg(1),prompt,answer);await app.saveRequest(msg(1),prompt,answer,'completed');
   await app.saveRequest(msg(2),'Other user question','other-private-answer','completed');
   assert.match(app.context(msg(1)),/unique-answer-tail/);assert.doesNotMatch(app.context(msg(2)),/unique-answer-tail/);
+  assert.doesNotMatch(app.context(msg(1),{includeHistory:false,includeFiles:false}),/Private long question|Private long answer|unique-answer-tail/);
   const {DatabaseSync}=await import('node:sqlite');const disk=new DatabaseSync(path);
   const snapshot=JSON.parse(disk.prepare('SELECT body FROM nish_checkpoints').get().body);disk.close();
   const row=snapshot.tables.chat_history.find(r=>r.scope==='1:1');assert.equal(row.prompt,prompt);assert.equal(row.answer,answer);assert.equal(row.state,'completed');

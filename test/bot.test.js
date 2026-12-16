@@ -243,3 +243,43 @@ it('an explicitly requested non-PDF file keeps its file instruction path',async(
  const h=harness(async args=>{assert.equal(args.fileOutputRequested,true);assert.match(args.messages.at(-1).content,/explicitly requests a supported non-PDF file/);args.onArtifact({filename:'data.json',mediaType:'application/json',content:'{"ok":true}'});return{content:'Created data.json'};});
  try{await h.update('Create a JSON file');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'data.json');}finally{h.bot.close();}
 });
+it('standalone weather questions after PDF/curl turns do not replay old tasks or workspace files',async()=>{
+ const h=harness(async args=>{
+  const current=args.messages.at(-1).content;
+  if(/User request:\nCreate a PDF/.test(current))return {content:'Document task finished.'};
+  return {content:'I cannot verify a current temperature without a successful live weather lookup.'};
+ });
+ try{
+  await h.update('Create a PDF from the uploaded CSV',{document:{file_id:'fake',file_name:'old.csv',file_size:7}});
+  assert.equal(h.calls[0].workspaceFiles.length,1);
+  for(const request of ['Can u run curl cmds','What can u do','Can u tell temp in dehli','Broo tell current temp in dehli broro']){
+   await h.update(request);const args=h.calls.at(-1);
+   assert.equal(args.messages.length,1);assert.deepEqual(args.workspaceFiles,[]);
+   assert.doesNotMatch(args.messages[0].content,/old.csv|Document task finished|Create a PDF from|Re-check outcomes/);
+   assert.equal(args.fileOutputRequested,false);
+  }
+  assert.equal(h.documents.length,0);
+ }finally{h.bot.close();}
+});
+it('plain follow-up history never replays file-generation rules and retains useful conversation',async()=>{
+ const h=harness(async()=>({content:'A useful answer.'}));
+ try{
+  await h.update('Create a JSON file');await h.update('Explain that instead');
+  const previous=h.calls[1].messages[0];assert.equal(previous.content,'Create a JSON file');
+  assert.doesNotMatch(previous.content,/explicitly requests|artifacts|Telegram converts/);
+  assert.equal(h.calls[1].messages[1].content,'A useful answer.');
+ }finally{h.bot.close();}
+});
+it('stale SVG conversion errors cannot replace an unrelated weather answer or run PDF tools',async()=>{
+ const h=harness(async args=>{
+  const result=await args.executeTool({name:'svg_to_pdf',args:{}});assert.equal(result.ok,false);
+  const text='The provided file old.jpg.txt is not a valid SVG file. Therefore, I cannot convert it to a PDF. I cannot verify the current temperature in Delhi without a successful live lookup.';
+  await args.onContent(text);return{content:text};
+ });
+ try{
+  await h.update('Broo tell current temp in dehli broro');
+  assert.match(h.edits.at(-1),/cannot verify the current temperature/);
+  assert.doesNotMatch(h.edits.at(-1),/old.jpg|convert|valid SVG|What would you like/);
+  assert.equal(h.documents.length,0);
+ }finally{h.bot.close();}
+});
