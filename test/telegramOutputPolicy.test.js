@@ -16,9 +16,9 @@ test('only explicit current PDF requests permit generation; reading and negation
  assert.equal(pdfClaim('I created hello_ooo_response.pdf'),true);
 });
 
-test('colloquial creation and explicit redesign work for every user; immediate edits use bounded prior intent',()=>{
+test('colloquial creation and explicit redesign work for every user; old PDF intent never grants a fresh file',()=>{
  for(const text of ['Can u create an pdf about trees','Brorororo make it much cooler and better gui in pdf brooo','Could u please make a PDF','Broooo redesign my PDF','Improve the PDF layout'])assert.equal(telegramOutputPolicy(text).pdf,true,text);
- assert.equal(telegramOutputPolicy('Make it cooler',{previousPdf:true}).pdf,true);
+ assert.equal(telegramOutputPolicy('Make it cooler',{previousPdf:true}).pdf,false);
  assert.equal(telegramOutputPolicy('Make it cooler',{previousPdf:false}).pdf,false);
  assert.equal(telegramOutputPolicy('Hi',{previousPdf:true}).pdf,false);
  assert.equal(telegramOutputPolicy('Read this PDF',{previousPdf:true}).pdf,false);

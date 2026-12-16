@@ -1,7 +1,7 @@
 import {Parser} from 'htmlparser2';
 // Allow bounded self-contained drawings, including local gradients and <use> refs.
 export function validateSvg(source){
- if(typeof source!=='string'||source.length>900000||/<!(?!--)|<\?(?!xml\s)/i.test(source))throw new Error('Unsupported SVG declaration');
+ if(typeof source!=='string'||source.length>900000||/<!(?!--|\[CDATA\[)|<\?(?!xml\s)/i.test(source))throw new Error('Unsupported SVG declaration');
  const css=value=>{
   const text=value.replace(/\/\*[\s\S]*?\*\//g,'');
   if(/\\|@|javascript:|expression\s*\(/i.test(text))throw new Error('Unsupported SVG style');

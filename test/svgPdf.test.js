@@ -23,3 +23,12 @@ test('SVG resources remain self-contained; scripts/DTD/escaped CSS/external link
  '<?xml-stylesheet href="https://example.com/x"?><svg/>',
  ])assert.throws(()=>validateSvg(source),source);
 });
+test('base64 SVG with inert CDATA styles, gradients and nbsp reaches the real PDF renderer',async()=>{
+ const {artifactToTelegramBuffer}=await import('../src/fileTools.js');
+ const source='<svg xmlns="http://www.w3.org/2000/svg" width="300" height="500"><style><![CDATA[text{fill:white}]]></style><defs><linearGradient id="g"><stop stop-color="green"/><stop offset="1" stop-color="lime"/></linearGradient></defs><rect width="300" height="500" fill="url(#g)"/><text x="20" y="50">Trees&nbsp;Guide</text></svg>';
+ const file=artifactToTelegramBuffer({filename:'trees.svg',mediaType:'application/octet-stream',encoding:'base64',content:Buffer.from(source).toString('base64').match(/.{1,60}/g).join('\n')});
+ assert.ok(file);assert.equal(file.mediaType,'image/svg+xml');
+ try{const output=await rasterizeArtifact(file,{pdf:true});try{const doc=await PDFDocument.load(output.buffer,{updateMetadata:false});assert.deepEqual(doc.getPage(0).getSize(),{width:300,height:500});assert.equal(doc.getCreator(),'');}finally{output.buffer.fill(0);}}finally{file.buffer.fill(0);}
+ assert.equal(artifactToTelegramBuffer({filename:'bad.svg',encoding:'base64',content:'!!!!'}),null);
+ assert.throws(()=>validateSvg('<svg><style><![CDATA[@import "https://example.com/x";]]></style></svg>'));
+});
