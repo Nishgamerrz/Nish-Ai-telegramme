@@ -1,0 +1,30 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {GENERATED_FILE_RULE,cleanGeneratedText} from '../src/generatedFilePolicy.js';
+import {artifactToTelegramBuffer,parseUploadedFileBuffer} from '../src/fileTools.js';
+import {createNishAiClient} from '../src/nishAiClient.js';
+test('generated text and SVG lose standalone vendor credits, not legitimate content or uploads',()=>{
+ assert.equal(cleanGeneratedText('Trees\nCreated by Nish AI\nDetails'),'Trees\n\nDetails');
+ assert.equal(cleanGeneratedText('Trees\r\n# Powered by Nish Productions!\r\nDetails'),'Trees\r\n\nDetails');
+ const svg='<svg><text x="10">Trees overview</text><text x="10" y="80">Created by Nish AI</text></svg>';
+ const generated=artifactToTelegramBuffer({filename:'trees.svg',mediaType:'image/svg+xml',content:svg});
+ assert.match(generated.buffer.toString(),/Trees overview/);assert.doesNotMatch(generated.buffer.toString(),/Created by/);generated.buffer.fill(0);
+ assert.equal(cleanGeneratedText('<p>Created by Nish AI</p><p>Trees</p>'),'<p>Trees</p>');
+ const reference='An article discussing Nish AI and documents created by Nish AI for comparison.';
+ assert.equal(cleanGeneratedText(reference),reference);
+ assert.equal(parseUploadedFileBuffer({filename:'original.txt',buffer:Buffer.from('Created by Nish AI')}).files[0].content,'Created by Nish AI');
+ const pdf=Buffer.from('%PDF-1.4 opaque Created by Nish AI');
+ const result=artifactToTelegramBuffer({filename:'raw.pdf',mediaType:'application/pdf',encoding:'base64',content:pdf.toString('base64')});
+ assert.deepEqual(result.buffer,pdf);result.buffer.fill(0);
+});
+test('live no-branding/custom-layout rule survives maximum context and tool continuation',async()=>{
+ const payloads=[];
+ const ai=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fake-test-only',fetchImpl:async(url,init)=>{
+  const payload=JSON.parse(init.body);payloads.push(payload);
+  const event=payloads.length===1?{type:'handoff',continuation:[{role:'assistant',content:'read'}],calls:[{callId:'one',name:'read_workspace_file',args:{path:'notes.txt'}}]}:{type:'done'};
+  return new Response(`data: ${JSON.stringify(event)}\n\n`,{headers:{'content-type':'text/event-stream'}});
+ }});
+ await ai.streamChat({messages:[{role:'user',content:'x'.repeat(10000)+' Make a custom trees PDF'}],workspaceFiles:[{filename:'notes.txt',content:'Trees'}]});
+ assert.equal(payloads.length,2);
+ for(const payload of payloads){const text=payload.messages.at(-1).content;assert.ok(text.length<=8000);assert.ok(text.endsWith(GENERATED_FILE_RULE));assert.match(text,/Make a custom trees PDF/);assert.match(text,/original layout/);assert.match(text,/metadata/);}
+});

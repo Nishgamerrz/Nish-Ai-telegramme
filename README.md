@@ -407,3 +407,23 @@ reasoning. The working indicator is replaced when the request finishes, fails, o
 cancelled; no hidden reasoning is revealed or stored. Best-effort stop cleanup still
 requires a functioning Telegram connection. Full supported-file details and safe
 Unicode/config reading are documented in [FILE_SUPPORT](docs/FILE_SUPPORT.md).
+
+### Generated-file branding and layout
+
+Every Telegram Nish API request now reserves prompt space for an explicit generated-file
+rule: no automatic vendor branding/watermarks/credits/default vendor author metadata;
+use a content-appropriate custom layout and honor requested design edits. The rule is
+repeated through tool continuations and survives the 8,000-character message limit.
+Standalone known “Created/Generated/Powered/Made/Designed by Nish AI/Nish Productions”
+lines and simple text/SVG/HTML elements are removed from supported newly generated text
+artifacts. Legitimate subject references, uploads and existing saved files are not
+rewritten. This is targeted cleanup, not a universal visual-branding detector.
+
+**PDF bytes and binary metadata are not rewritten here.** The bot has no PDF template
+renderer; embedded headers/footers, raster/path logos, PDF layout and default metadata
+are controlled by the upstream API's generator. Blind string edits or white rectangles
+would corrupt/hide content rather than remove it properly. The upstream renderer must
+implement and test the fix described in the
+[renderer handoff](docs/UPSTREAM_WEB_API_FIX_PROMPT.md#required-upstream-renderer-fix-vendor-footer-and-rigid-pdf-template).
+No local prompt/test proves that a live upstream PDF is now watermark-free; inspect the
+actual returned file. No new caption branding or automatic file generation is added.

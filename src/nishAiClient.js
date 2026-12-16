@@ -1,3 +1,4 @@
+import {GENERATED_FILE_RULE} from './generatedFilePolicy.js';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readPublicPage} from './publicReader.js';
 import { boundWorkspaceFiles } from "./fileTools.js";
@@ -228,10 +229,15 @@ export function createNishAiClient({
     onToolStatus,
     signal: callerSignal,
   }) {
-    const safeMessages = normalizeApiMessages(messages);
+    let safeMessages = normalizeApiMessages(messages);
     if (!safeMessages.length || safeMessages.at(-1)?.role !== "user") {
       throw new NishAiError("Please send a non-empty message.", { code: "EMPTY_MESSAGE" });
     }
+
+    // Reserve room so the live file rule survives the same 8k limit used upstream.
+    const last=safeMessages.at(-1);
+    last.content=`${last.content.slice(-(MAX_MESSAGE_CHARS-GENERATED_FILE_RULE.length-2))}\n\n${GENERATED_FILE_RULE}`;
+    safeMessages=normalizeApiMessages(safeMessages);
 
     const cleanSummary = typeof memorySummary === "string"
       ? memorySummary.trim().slice(0, MAX_SUMMARY_CHARS)

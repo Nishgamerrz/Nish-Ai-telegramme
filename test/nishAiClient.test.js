@@ -73,7 +73,9 @@ describe("Nish AI API Client", () => {
 
     assert.equal(capturedHeaders[0].Authorization, "Bearer mock-test-token-placeholder");
     assert.equal(capturedBodies[0].memorySummary, "Earlier user asked about Node.js.");
-    assert.deepEqual(capturedBodies[0].messages, [{ role: "user", content: "What is happening?" }]);
+    assert.equal(capturedBodies[0].messages[0].role,"user");
+    assert.match(capturedBodies[0].messages[0].content,/What is happening\?/);
+    assert.match(capturedBodies[0].messages[0].content,/no automatic branding/);
 
     assert.equal(result.content, "Based on search, here is your answer.");
     assert.ok(!result.content.includes("SECRET INTERNAL CHAIN OF THOUGHT"));
