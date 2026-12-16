@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import {withStreamRecovery,safeRecoveryRequest} from '../src/bot.js';
-import {createNishAiClient} from '../src/nishAiClient.js';
+import {createNishAiClient,NishAiError} from '../src/nishAiClient.js';
 test('simple chat automatically reconnects once after silence, without cancelling the whole turn',async()=>{
  let calls=0,retries=0;
  const result=await withStreamRecovery(async signal=>{calls++;if(calls===1)return new Promise(()=>{});assert.equal(signal.aborted,false);return {content:'I can help with questions and documents.'};},{idleMs:20,totalMs:2000,retrySafe:true,onRetry:()=>{retries++;}});
@@ -29,4 +29,14 @@ test('SSE heartbeats signal transport activity without exposing private reasonin
  const ai=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fake-test-only',fetchImpl:async()=>new Response('data: {"type":"reasoning","delta":"private words"}\n\ndata: {"type":"heartbeat"}\n\ndata: {"type":"content","delta":"Hello"}\n\ndata: {"type":"done"}\n\n',{headers:{'content-type':'text/event-stream'}})});
  const result=await ai.streamChat({messages:[{role:'user',content:'Hi'}],onActivity:(...args)=>{assert.equal(args.length,0);count++;},onContent:text=>received.push(text)});
  assert.equal(result.content,'Hello');assert.ok(count>0);assert.ok(received.every(s=>!s.includes('private words')));
+});
+
+test('read-only current weather may retry a transient network failure once, never after tool evidence',async()=>{
+ assert.equal(safeRecoveryRequest('Can u tell current temp of dehli'),true);
+ assert.equal(safeRecoveryRequest('remember current temperature'),false);
+ let calls=0;
+ const answer=await withStreamRecovery(async()=>{if(++calls===1)throw new NishAiError('private upstream text',{code:'NETWORK_ERROR'});return 'verified response';},{retrySafe:true});
+ assert.equal(answer,'verified response');assert.equal(calls,2);
+ calls=0;
+ await assert.rejects(()=>withStreamRecovery(async(s,a,mark)=>{calls++;mark();throw new NishAiError('failed',{code:'NETWORK_ERROR'});},{retrySafe:true}));assert.equal(calls,1);
 });

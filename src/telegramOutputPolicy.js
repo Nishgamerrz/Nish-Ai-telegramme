@@ -30,12 +30,14 @@ export const isCapabilitiesRequest=request=>capabilityKind(request)!==null;
 const staleConversionError=text=>/\b(?:cannot|can't|unable|sorry)\b[^!?\n]{0,150}\bconvert\b[^!?\n]{0,150}\bsvg\b|\b(?:need|require)\b[^!?\n]{0,60}\bvalid svg\b|\bnot (?:a |an )?valid svg\b|\b(?:cannot|can't)\b[^!?\n]{0,100}\bconvert\b[^!?\n]{0,60}\bpdf\b/i.test(text);
 export function inlineReplyWithoutPdfClaims(text,request){
  if(!String(text||'').trim())return '';
+ // Do not publish known unsupported capability claims even if the provider ignores rules.
+ if(isCapabilitiesRequest(request)&&/\b(?:can|create|generate|downloadable)\b[^.!?\n]{0,120}(?:\.xlsx\b|office open xml)|\b(?:all|complete|unlimited)\b[^.!?\n]{0,50}\b(?:past chats|chat history)\b/i.test(String(text)))return withheldPdfReply(request);
  const clean=String(text||'').split('\n').map(line=>line.split(/(?<=[.!?])\s+(?=[A-Z])/u).filter(sentence=>!pdfClaim(sentence)&&!(!telegramOutputPolicy(request).files&&staleConversionError(sentence))&&!/^\s*(?:Tools? used:\s*)?create_pdf_file\b/i.test(sentence)).join(' ')).filter(line=>!/^\s*Tools? used:.*\bcreate_pdf_file\b/i.test(line)).join('\n').replace(/\n{3,}/g,'\n\n').trim();
  return clean||withheldPdfReply(request);
 }
 export function withheldPdfReply(request){
  if(capabilityKind(request)==='curl')return 'Yes—when enabled and authorized, I can use restricted curl-style tools for bounded public HTTPS GET requests. They are not a host shell: no POST actions, private/local addresses, credentials, pipes or arbitrary program execution. Tell me the public URL you want to read; no command has been run yet.';
- if(isCapabilitiesRequest(request))return 'I can answer questions, explain and rewrite text, help with code, and analyze supported uploaded documents and spreadsheets. I can offer your authorized saved files and create supported files when you ask. Web and image features depend on the available services. The virtual CLI does not execute uploaded programs.';
+ if(isCapabilitiesRequest(request))return 'I can answer questions, explain and rewrite text, help with code, and analyze supported uploaded documents and spreadsheets. I can offer your authorized saved files and create supported files when you ask. Web and image features depend on the available services. The virtual CLI does not execute uploaded programs. This client does not generate native XLSX files or interpret video frames. Chat recall is limited to available authorized stored history, not every past chat.';
  return /^(?:hi|hello|hey|hello\s+ooo)[.!\s]*$/i.test(String(request).trim())
   ? 'Hi! How can I help you today?'
   : 'The AI returned an unrelated file-generation response instead of answering your current question. No PDF was requested or delivered. Please retry your current question.';

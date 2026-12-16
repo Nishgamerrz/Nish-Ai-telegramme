@@ -296,3 +296,16 @@ it('resource pressure defers AI tasks while start and cancellation remain availa
   allowed=true;await h.update('Hello');assert.equal(h.calls.length,1);
  }finally{h.bot.close();}
 });
+it('weather transient failures get one safe retry and a plain truthful error without API diagnostics',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');let count=0;
+ const h=harness(async args=>{count++;assert.match(args.messages.at(-1).content,/observation time and source/);throw new NishAiError('Nish AI encountered a temporary upstream issue private-debug',{code:'STREAM_ERROR'});});
+ try{
+  await h.update('Can u tell current temp of dehli');assert.equal(count,2);
+  assert.match(h.edits.at(-1),/No current reading is confirmed/);
+  assert.doesNotMatch(h.edits.at(-1),/upstream|private-debug|SVG|megacity/);
+ }finally{h.bot.close();}
+});
+it('unsupported XLSX capability claims are replaced with bounded truthful client capabilities',async()=>{
+ const h=harness(async()=>({content:'I can create downloadable Office Open XML spreadsheet files (.xlsx). I can recall all past chats.'}));
+ try{await h.update('What can u do');assert.match(h.edits.at(-1),/does not generate native XLSX/);assert.match(h.edits.at(-1),/not every past chat/);assert.doesNotMatch(h.edits.at(-1),/I can create downloadable Office/);}finally{h.bot.close();}
+});
