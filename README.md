@@ -427,3 +427,56 @@ implement and test the fix described in the
 [renderer handoff](docs/UPSTREAM_WEB_API_FIX_PROMPT.md#required-upstream-renderer-fix-vendor-footer-and-rigid-pdf-template).
 No local prompt/test proves that a live upstream PDF is now watermark-free; inspect the
 actual returned file. No new caption branding or automatic file generation is added.
+
+### Custom SVG-to-PDF canvas output
+
+Telegram can now turn a self-contained AI-generated SVG page into a PDF locally when
+PDF output was requested. The SVG's actual canvas/layout is rendered, with **no fixed
+cover/header/footer template and no automatic vendor credit**; PDF author/creator/
+producer fields are empty. Safe internal gradients (`url(#id)`) and local `<use>`
+references work. External references, scripts, foreignObject, embedded images, CSS
+imports/escapes and DTDs remain blocked. This fixes the previous blanket rejection of
+safe SVG gradients/references. Images, blur/filter effects and fonts may still render
+differently under libvips; not every SVG feature is supported.
+
+When a single-PDF request returns both a custom SVG and an upstream PDF, Telegram
+prefers the SVG canvas. Otherwise an upstream PDF is still forwarded unchanged: its
+internal template/watermark cannot be removed by this route without an SVG source.
+The prompt now asks for a self-contained SVG option and to preserve the subject during
+visual edits (a trees document should not become an essay about GUI design).
+
+Limits remain: one media job at a time, 4M input pixels, output fitting within
+1600×1600 pixels, bounded rendering time and 900k output bytes. SVG-derived PDFs contain
+a **raster page**, not editable/selectable vector text, and multi-page documents need
+separate page designs; this is not an arbitrary PDF editor or universal SVG renderer.
+No extra metadata/branding is added by the local page renderer; artwork itself must
+also be free of unwanted branding. Existing opaque PDF bytes are not repaired.
+
+Same-turn artifact bytes are deduplicated even with different filenames. Newly attached
+files no longer immediately add redundant download buttons; use “list my files” to
+retrieve them later. Clicking a saved-file button explicitly still downloads that file.
+If all returned files fail rendering/delivery, the final answer is corrected and the
+request is marked interrupted—not falsely presented as a delivered document. Remote
+tools/rendering/network can still fail; failures are reported, not hidden.
+
+### Automatic recovery for silent introductory chat
+
+The Telegram watchdog now observes real SSE transport activity (including heartbeats),
+not only visible answer/tool changes. This prevents false “Reply stalled” failures
+while the upstream stream is active. The animated thinking indicator does **not** count
+as upstream activity; genuine silence and the existing total request deadline remain
+bounded. No reasoning/diagnostic payload is exposed through the activity callback.
+
+For a short allowlist of introductory informational requests (including “What can u do”
+and greetings), the bot reconnects **once** after an idle/first-byte timeout before any
+visible content, tool activity, file artifact or client-tool execution. Attachments and
+reply-context requests are excluded. Cancellation and the original total deadline still
+win. Partial replies, file creation/edits, tool actions and arbitrary requests are not
+automatically replayed. Long Retry-After/rate limits are not bypassed. Existing bounded
+initial-gateway retries remain separate; this is not unlimited retry or guaranteed uptime.
+If recovery also fails, the bot reports an honest failure instead of pretending success.
+
+`/providers` now explains observations in readable text: HTTP 200 only records accepted
+response headers, not a successfully completed stream. Unknown quota/credits are not
+proof of quota exhaustion, nor proof of spare capacity. Production upstream stalls
+still require upstream diagnosis when automatic recovery cannot complete the reply.
