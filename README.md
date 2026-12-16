@@ -566,3 +566,13 @@ reason and memory chart. SQLite's experimental warning and npm's deprecated
 production-config warning are not application failures. Use the platform's
 `--omit=dev` install setting where supported. Never suppress diagnostic warnings
 to claim stability. Keep the Telegram chat password distinct from service tokens.
+
+Read-only current-weather questions can reconnect once after a transient failure,
+only before any output, artifact or tool evidence. Requests containing mutations,
+attachments or explicit replies are not eligible for this weather retry. The
+current-weather instruction requires actual live evidence (location, units,
+observation time and source), not city trivia or promises to search later. This
+does not add a weather provider or guarantee an upstream lookup succeeds. When
+it cannot complete, the bot reports that no reading was verified without showing
+provider diagnostic wording. Known unsupported XLSX/unlimited-history capability
+claims are replaced with accurate bounded client capabilities.
