@@ -67,3 +67,34 @@ Stop older bot instances before upgrading; do not run old and new adapters toget
 Old code reads public.files and cannot understand the new BYTEA layout. Rolling back
 to that code after migration requires an explicit tested data downgrade or restoration
 from backup, not just redeploying an old commit.
+
+## Save AI memory to PostgreSQL even when local storage works
+
+Set `AI_MEMORY_DATABASE_MIRROR=true` in the **Telegram service's Suga environment**
+and redeploy. Keep the existing numbered PostgreSQL URLs; do not paste secrets into
+chat. Default `false` preserves the original local-first/failover-only behavior.
+With mirroring enabled, a successful local checkpoint is also written to each
+configured PostgreSQL tier: memory/business state goes to `public.ai_memory`, and
+original saved-file bytes go to `public.ai_database`. This mirrors the bounded
+checkpoint, not just notes. Use only databases authorized to hold that data.
+The bot's existing `storage` command reports database mirror status separately
+from the primary storage mode. A local success alone does not mean the mirror
+succeeded. Failed mirrors have a 60-second cooldown and are retried on a later
+save, including unchanged snapshots; this is not a background replication service.
+
+All configured stores must be readable and agree on the latest revision at
+startup. If any cannot be verified, the bot keeps temporary memory and does not
+silently overwrite durable records. Restore connectivity first, then restart.
+Do not remove an unreachable database merely to bypass this check: it may contain
+the newest copy. Back up/reconcile its data first. Concurrent writers still cause
+a safety stop; run one writer for a tenant. Mirroring is not multi-writer support.
+
+`ECONNREFUSED` indicates a refused TCP connection, not a missing memory table.
+Check the affected service's existing connection URL, database availability,
+public endpoint/port and network access in the provider dashboards. An upstream
+Prisma connection failure likewise requires checking that database/provider.
+Application code cannot repair a stopped endpoint. Do not disable TLS verification
+or print connection URLs to diagnose it. Database 2 being reachable does not prove
+that databases 1 and 3 have no newer data. Logs naming `dashboard.js`, `discord.js`,
+`systemevents.js` or a relay are from other code, not this Telegram repository;
+its mirror setting will not repair those services' replication loops.

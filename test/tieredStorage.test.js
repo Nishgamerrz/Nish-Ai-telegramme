@@ -47,3 +47,40 @@ test('database discovery has no small target cap and preserves sparse numeric la
  const env=Object.fromEntries(Array.from({length:60},(_,i)=>[`AI_DATABASE_URL_${i+1}`,`postgresql://fake:fake@db${i+1}.example/test`]));env.AI_DATABASE_URL_1001='postgresql://fake:fake@sparse.example/test';
  const sources=databaseConfigurations(env);assert.equal(sources.length,61);assert.equal(sources.at(-1).label,'AI_Database_1001');assert.equal(databaseUrls(env).length,61);
 });
+test('opt-in database mirror saves memory after local success and restores it without local disk',async()=>{
+ const local=tier('suga'),db=tier('database-1');
+ const env={AI_MEMORY_DATABASE_MIRROR:'true'};
+ let storage=await createTieredStorage({env,tiers:[local,db]});
+ await storage.save(state('remember in postgres'));
+ assert.equal(storage.mode,'suga');assert.equal(storage.databaseMirrorStatus,'saved');
+ assert.equal(db.saved.state.tables.records[0].body,'remember in postgres');
+ assert.equal(db.saved.revision,local.saved.revision);
+ await storage.close();storage=await createTieredStorage({env,tiers:[db]});
+ assert.equal(storage.initial.tables.records[0].body,'remember in postgres');
+ await storage.save(db.saved.state);assert.equal(storage.uncertain,false);assert.equal(storage.databaseMirrorStatus,'saved');await storage.close();
+});
+test('failed mirrors have a cooldown, retry unchanged memory, and do not discard local success',async()=>{
+ const local=tier('suga'),db=tier('database-1');let clock=1000,attempts=0;
+ const write=db.write.bind(db);db.write=async(...args)=>{attempts++;return write(...args);};
+ const storage=await createTieredStorage({env:{AI_MEMORY_DATABASE_MIRROR:'true'},tiers:[local,db],now:()=>clock});
+ db.offline=true;await storage.save(state('keep safe'));assert.equal(storage.mode,'suga');
+ assert.match(storage.databaseMirrorStatus,/pending/);assert.equal(attempts,1);
+ await storage.save(state('keep safe'));assert.equal(attempts,1);
+ db.offline=false;clock+=60000;await storage.save(state('keep safe'));
+ assert.equal(attempts,2);assert.equal(storage.databaseMirrorStatus,'saved');
+ assert.equal(db.saved.state.tables.records[0].body,'keep safe');await storage.close();
+});
+test('mirroring never bypasses unknown startup authority or a concurrent writer',async()=>{
+ const local=tier('suga'),db=tier('database-1');db.offline=true;
+ let storage=await createTieredStorage({env:{AI_MEMORY_DATABASE_MIRROR:'true'},tiers:[local,db]});
+ await storage.save(state('temporary'));assert.equal(local.writes,0);assert.match(storage.databaseMirrorStatus,/paused/);await storage.close();
+ db.offline=false;storage=await createTieredStorage({env:{AI_MEMORY_DATABASE_MIRROR:'true'},tiers:[local,db]});
+ db.write=async()=>{throw Object.assign(new Error('conflict'),{code:'STORAGE_CONFLICT'});};
+ await storage.save(state('conflict'));assert.equal(storage.uncertain,true);await storage.close();
+});
+test('mirrored deletion keeps only the current cleared snapshot in PostgreSQL',async()=>{
+ const local=tier('suga'),db=tier('database-1');
+ const storage=await createTieredStorage({env:{AI_MEMORY_DATABASE_MIRROR:'true'},tiers:[local,db]});
+ await storage.save(state('private'));await storage.save(state('cleared'),{eraseOlder:true});
+ assert.equal(db.saved.state.tables.records[0].body,'cleared');assert.equal(storage.databaseMirrorStatus,'saved');await storage.close();
+});

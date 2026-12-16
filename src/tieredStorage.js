@@ -61,7 +61,7 @@ function localTier(path,DatabaseSync){
 export {postgresTier} from './postgresStorage.js';
 import {postgresTier} from './postgresStorage.js';
 // Whole bounded business-state checkpoints, not unrelated per-user shards. Single writer/replica only.
-export async function createTieredStorage({env,DatabaseSync,tiers:injected}){
+export async function createTieredStorage({env,DatabaseSync,tiers:injected,now=Date.now}){
  const tenant=env.BUSINESS_ID||'default',tiers=[],unavailable=[];
  const databases=databaseConfigurations(env),urls=databaseUrls(env);
  if(injected)tiers.push(...injected);
@@ -75,6 +75,21 @@ export async function createTieredStorage({env,DatabaseSync,tiers:injected}){
  let revision=0,state=null,lastHash='',mode='memory',unsafe=unavailable.length>0;
  if(!unsafe&&snapshots.length){snapshots.sort((a,b)=>b.revision-a.revision);const best=snapshots[0];if(snapshots.some(s=>s.revision===best.revision&&hash(JSON.stringify(canonical(s.state)))!==hash(JSON.stringify(canonical(best.state)))))unsafe=true;
   else{revision=best.revision;state=best.state;lastHash=hash(JSON.stringify(state));mode=best.tier;}}
+ const mirrorEnabled=/^(true|1)$/i.test(env.AI_MEMORY_DATABASE_MIRROR||'');
+ const mirrorTiers=mirrorEnabled?tiers.filter(t=>/^database-\d+$/.test(t.name)):[];
+ const mirrorPending=new Set(mirrorTiers.filter(t=>!snapshots.some(s=>s.tier===t.name&&s.revision===revision)).map(t=>t.name)),mirrorRetry=new Map();
+ async function mirror(snapshot,currentRevision,chosen){
+  for(const tier of mirrorTiers){
+   if(tier===chosen){mirrorPending.delete(tier.name);mirrorRetry.delete(tier.name);continue;}
+   if(!mirrorPending.has(tier.name)||(mirrorRetry.get(tier.name)||0)>now())continue;
+   try{await tier.write(tenant,currentRevision,snapshot);mirrorPending.delete(tier.name);mirrorRetry.delete(tier.name);}
+   catch(error){
+    // A competing writer is not a network outage: stop rather than overwrite/spill.
+    if(error.code==='STORAGE_CONFLICT'){unsafe=true;mode='memory';return;}
+    mirrorRetry.set(tier.name,now()+60000);
+   }
+  }
+ }
  let serial=Promise.resolve(),deletionPending=Boolean(state?.purgeOlder),queued=0;
  const result={
   initial:unsafe?null:state,
@@ -92,6 +107,7 @@ export async function createTieredStorage({env,DatabaseSync,tiers:injected}){
    if(!tier?.readFile)throw new Error('Database file reads unavailable');
    return tier.readFile(tenant,scope,selector);
   },
+  get databaseMirrorStatus(){return !mirrorEnabled?'disabled':unsafe?'paused: storage authority unverified':!mirrorTiers.length?'no database configured':mirrorPending.size?'pending: '+[...mirrorPending].join(', '):'saved';},
   get unavailableTiers(){return [...new Set(unavailable)];},
   get configuredTiers(){return [...new Set([...tiers.map(t=>t.name),...unavailable])];},
   get mode(){return unsafe?'memory':mode;},
@@ -102,13 +118,16 @@ export async function createTieredStorage({env,DatabaseSync,tiers:injected}){
    const action=async()=>{
     snapshot={...snapshot,purgeOlder:eraseOlder||deletionPending};
     const body=JSON.stringify(snapshot);if(Buffer.byteLength(body)>MAX)throw new Error('Business state quota reached');
-    const digest=hash(body);if(!eraseOlder&&!deletionPending&&digest===lastHash)return;
+    const digest=hash(body);if(!eraseOlder&&!deletionPending&&digest===lastHash){if(!unsafe)await mirror(snapshot,revision,null);return;}
     if(unsafe){mode='memory';return;}
     let chosen=null;const next=revision+1;
     for(const tier of tiers){try{await tier.write(tenant,next,snapshot);chosen=tier;break;}catch(error){if(error.code==='STORAGE_CONFLICT'){unsafe=true;mode='memory';return;}/* Never log connection strings or provider errors. */}}
     if(!chosen){mode='memory';return;}
     revision=next;mode=chosen.name;lastHash=digest;
-    if(eraseOlder||deletionPending){deletionPending=false;for(const tier of tiers)if(tier!==chosen)try{await tier.erase(tenant);}catch{deletionPending=true;}}
+    for(const tier of mirrorTiers)mirrorPending.add(tier.name);
+    await mirror(snapshot,revision,chosen);
+    if(unsafe)return;
+    if(eraseOlder||deletionPending){deletionPending=false;for(const tier of tiers)if(tier!==chosen&&!(mirrorEnabled&&mirrorTiers.includes(tier)&&!mirrorPending.has(tier.name)))try{await tier.erase(tenant);}catch{deletionPending=true;}}
    };
    const pending=serial.then(action).finally(()=>{queued--;});serial=pending.catch(()=>{});return pending;
   },
