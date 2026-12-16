@@ -89,3 +89,34 @@ unless actually verified. Do not edit workflows/cron or unrelated projects to so
   safe-progress completion/cancel/failure cleanup, readable field formats, real
   generated spreadsheet files, malformed formats and unsafe URL rejection. Merge
   only after the required checks pass and report unverified deployment behavior.
+
+## Required upstream renderer fix: vendor footer and rigid PDF template
+
+The user still sees “Created by Nish AI” inside returned PDFs and wants a custom,
+content-appropriate layout. The Telegram bot has no PDF authoring/template renderer;
+it receives already-generated PDF bytes. Its bounded requests now repeat a no-branding
+and custom-layout instruction on every continuation, and it cleans standalone known
+vendor-credit lines/elements from supported generated text/SVG. This does NOT rewrite
+opaque PDF bytes or fix your renderer's default footer/template.
+
+Inspect your real PDF tool implementation and every renderer/default, rather than only
+adding another prompt. Remove automatic vendor credits/logos/watermarks/headers/footers
+and default vendor author/creator metadata from newly generated files. Preserve user
+content, requested authors/titles, citations and required third-party license notices.
+Apply the same automatic-branding rule to slide/workbook/image/text generators. Do not
+strip arbitrary occurrences of a company name from legitimate document subject matter.
+
+Expose and honor model-chosen layout/style parameters (or a validated declarative page
+layout), including typography, palette, spacing, blocks, visuals and page structure.
+Do not force every requested design into one hardcoded cover/header/footer; provide
+safe layout primitives and sensible defaults. Edit requests must actually render the
+requested changes and return a new validated artifact—not just a renamed old file.
+Do not replace this with arbitrary script execution or unsanitized HTML network access.
+
+Add renderer-level integration fixtures for at least two visibly distinct custom
+layouts and an edit. Extract rendered PDF text and inspect document metadata to assert
+no unsolicited “Created/Generated/Powered by Nish AI/Nish Productions” credit. Use a
+rendered-image check where branding may be paths/pixels. Validate real output files
+open correctly and still contain user text/citations. Report coverage limits; tests on
+plain strings are not proof that the binary PDF is unbranded. Existing saved files
+should not be silently rewritten. Follow the earlier check-before-merge instructions.

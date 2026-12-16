@@ -115,3 +115,7 @@ it('provider status is authenticated and contains configured metadata, not crede
  const result=await fetch(url,{headers:{Authorization:'Bearer fake-client'}});assert.equal(result.status,200);const raw=await result.text();assert.match(raw,/unknown/);assert.doesNotMatch(raw,/fake-client|fake-upstream/);
  }finally{api.close();await server.close();}
 });
+it('emits the cleaned generated text bytes, not the original vendor-credit payload',async()=>{
+ const h=await setup({fetchImpl:async()=>response([{type:'artifact',artifact:{filename:'trees.md',content:'# Trees\nCreated by Nish AI\nUseful content'}},{type:'done'}])});
+ try{const result=await h.post(input);const file=result.events.find(e=>e.type==='artifact').artifact;assert.match(file.content,/Useful content/);assert.doesNotMatch(file.content,/Created by Nish AI/);}finally{await h.close();}
+});

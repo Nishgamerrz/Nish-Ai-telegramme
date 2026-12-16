@@ -1,3 +1,4 @@
+import {cleanGeneratedText} from './generatedFilePolicy.js';
 import {redactText} from './logger.js';
 export const MAX_TELEGRAM_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_WORKSPACE_FILES = 20;
@@ -54,7 +55,8 @@ export function artifactToTelegramBuffer(artifact) {
   if (isPdf) {
     if (artifact.encoding !== 'base64' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(artifact.content)) return null;
   } else if (artifact.encoding && !['utf8','utf-8'].includes(artifact.encoding)) return null;
-  const buffer = Buffer.from(artifact.content,isPdf ? 'base64' : 'utf8');
+  const generatedContent=isPdf?artifact.content:cleanGeneratedText(artifact.content);
+  const buffer = Buffer.from(generatedContent,isPdf ? 'base64' : 'utf8');
   if (!buffer.length || buffer.length > 900000 || (isPdf && buffer.subarray(0,5).toString() !== '%PDF-')) { buffer.fill(0); return null; }
   if (isSvg && (!/<svg[\s>]/i.test(artifact.content) || /<script|<foreignObject|\bon\w+\s*=|javascript:/i.test(artifact.content))) { buffer.fill(0); return null; }
   return { filename,mediaType,buffer };

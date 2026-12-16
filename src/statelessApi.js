@@ -171,8 +171,9 @@ export function createStatelessApi({ token='', apiUrl, apiToken, fetchImpl=fetch
                 if(String(event.artifact?.filename || '').endsWith('.design.json'))break;
                 const file=artifactToTelegramBuffer(event.artifact);
                 if(!file||artifactCount>=4){file?.buffer.fill(0);emit({type:'artifact_rejected',reason:'Unsupported or oversized artifact'});break;}
+                const generatedContent=file.buffer.toString(event.artifact.encoding==='base64'?'base64':'utf8');
                 artifactCount++;file.buffer.fill(0);
-                emit({type:'artifact',artifact:{filename:file.filename,mediaType:file.mediaType,content:event.artifact.content,...(event.artifact.encoding?{encoding:event.artifact.encoding}:{})}});break;
+                emit({type:'artifact',artifact:{filename:file.filename,mediaType:file.mediaType,content:generatedContent,...(event.artifact.encoding?{encoding:event.artifact.encoding}:{})}});break;
               }
               case 'heartbeat':emit({type:'heartbeat'});break;
               case 'checkpoint':emit({type:'checkpoint'});break;
