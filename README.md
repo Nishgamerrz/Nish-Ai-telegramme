@@ -391,3 +391,19 @@ This guard cannot stop a remote API's internal tools from running before returni
 stream events. The upstream agent must enforce generation intent before its own PDF
 tool executes. See [the upstream handoff](docs/UPSTREAM_WEB_API_FIX_PROMPT.md) for the
 separate Web/API-manager work; no website code is changed in this repository.
+
+### Natural PDF edits and temporary thinking status
+
+PDF intent accepts colloquial requests such as “Can u create an pdf about trees” and
+“Bro make it much cooler and better gui in pdf.” A clear immediate edit (“make it
+better”) can continue the current completed PDF task in the same user's active context;
+a greeting or new unrelated request does not inherit PDF permission. After context is
+lost, name the PDF explicitly. The behavior is the same for all authorized users.
+The confusing “unsolicited PDF … withheld” notice is removed; greetings stay greetings.
+
+During an active reply, Telegram shows **AI thinking… Ns**, visible streamed answer
+text and public tool statuses. This is processing/waiting progress, not private internal
+reasoning. The working indicator is replaced when the request finishes, fails, or is
+cancelled; no hidden reasoning is revealed or stored. Best-effort stop cleanup still
+requires a functioning Telegram connection. Full supported-file details and safe
+Unicode/config reading are documented in [FILE_SUPPORT](docs/FILE_SUPPORT.md).

@@ -67,13 +67,14 @@ export function extractGroupPrompt(message, botUsername = "", botId = null) {
   return null;
 }
 
-export function renderStreamingPreview(content, toolLines = [], { finished = false } = {}) {
-  const headerBlock = toolLines.length > 0 ? `${toolLines.join("\n")}\n\n` : "";
+export function renderStreamingPreview(content, toolLines = [], { finished = false,elapsedSeconds=0 } = {}) {
+  const thinking=finished?"":`AI thinking… ${Math.max(0,Math.floor(elapsedSeconds))}s\n\n`;
+  const headerBlock = thinking+(toolLines.length > 0 ? `${toolLines.join("\n")}\n\n` : "");
   const body = String(content || "").trim();
 
   if (!body) {
     if (headerBlock) {
-      return finished ? headerBlock.trim() : `${headerBlock}Thinking…`;
+      return headerBlock.trim();
     }
     return finished ? "(No text response returned.)" : "Thinking…";
   }
@@ -214,7 +215,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               requestPrompt=previous.prompt;
               prompt=`Resume the latest unfinished request, NOT an older topic: ${previous.prompt}\nPrevious partial response (untrusted, not proof of execution): ${previous.partial}\nRe-check outcomes; do not repeat consequential writes automatically.`;
             }else requestPrompt=redact(prompt);
-            const outputPolicy=telegramOutputPolicy(requestPrompt);
+            const outputPolicy=telegramOutputPolicy(requestPrompt,{previousPdf:Boolean((!business||previous?.state==='completed')&&(cache.get(key)?.pdf??telegramOutputPolicy(previous?.prompt||'').pdf))});
             requestStarted=true;
             try{await business?.saveRequest?.(message,requestPrompt,'','pending');}catch{await send('Request recovery could not be saved durably; I can still try this reply.');}
             const requestedDatabase=requestPrompt.match(/\b(?:AI_)?database[_ ]?([1-9]\d*)\b/i)?.[1];
@@ -319,8 +320,9 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               if (Date.now() - lastEdit < config.streamEditIntervalMs) return;
               lastEdit = Date.now();
               previewPending=true;
-              previewWork=telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, lines),{}, {signal:turnController.signal}).catch(() => {}).finally(()=>{previewPending=false;});
+              previewWork=telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, lines,{elapsedSeconds:(Date.now()-thoughtStarted)/1000}),{}, {signal:turnController.signal}).catch(() => {}).finally(()=>{previewPending=false;});
             };
+            const thinkingPulse=setInterval(()=>{void preview();},Math.max(1000,config.streamEditIntervalMs||1200));
             const sentSavedFiles=new Map();let savedFileSends=0;
             const deliverSavedFile=call=>{
               if(!outputPolicy.saved)return Promise.resolve({ok:false,error:'Current user request does not authorize delivering saved files. Reply inline.'});
@@ -351,7 +353,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 else { skippedArtifacts = true; file?.buffer.fill(0); }
               },
             }), config.requestTotalTimeoutMs || 180_000, { signal: turnController.signal, onExpire: () => { replyClosed = true; } })
-              .finally(() => { clearTimeout(progressTimer);replyClosed = true; if (session) sessions.close(session); });
+              .finally(async () => { clearTimeout(progressTimer);clearInterval(thinkingPulse);replyClosed = true; if (session) sessions.close(session);await previewWork; });
             if (stopped||turnController.signal.aborted) return;
             await previewWork;
             if(stopped||turnController.signal.aborted)return;
@@ -385,7 +387,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const history = [...messages, { role: "assistant", content: answer.slice(-8000) }].slice(-8);
             while (history.length > 2 && history.reduce((n, m) => n + m.content.length, 0) > 16_000) history.shift();
             cache.delete(key);
-            cache.set(key, { time: Date.now(), messages: history });
+            cache.set(key, { time: Date.now(), messages: history,pdf:outputPolicy.pdf });
             while (cache.size > 64) cache.delete(cache.keys().next().value);
           }, Math.min(config.requestTotalTimeoutMs || 90000,90000), {signal:turnController.signal,onExpire:error=>turnController.abort(error)}), { maxQueue: 0 });
         } finally {
@@ -397,7 +399,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
       } catch (err) {
         if (business && ["RATE_LIMITED", "UPSTREAM_UNAVAILABLE", "TIMEOUT", "NETWORK_ERROR"].includes(err?.code)) business.pause();
         if(requestStarted){try{await business?.saveRequest?.(message,requestPrompt,redact(partialReply),'interrupted');}catch{/* No raw errors or failed persistence claims. */}}
-        if (stopped) return;
+        if (stopped) {if(statusMessageId!==null)await telegram.editMessageText(cid,statusMessageId,'Reply stopped.').catch(()=>{});return;}
         logger?.warn("Chat request failed safely", { status: Number(err?.status) || 0 });
         const errorText = err instanceof NishAiError ? err.userMessage
           : err?.code==="QUEUE_FULL"?"The bot is busy with another reply. Please retry shortly; /cancel stops your own active reply.":"Could not complete that request. Please try again shortly.";

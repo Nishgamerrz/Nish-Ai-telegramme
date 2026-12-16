@@ -52,3 +52,40 @@ Run lint/build/tests and review the diff. Merge only after required checks pass 
 your existing branch/PR rules. Report exact changed routes/env names/table destinations,
 real limits, test results and remaining deployment work. Never claim production verified
 unless actually verified. Do not edit workflows/cron or unrelated projects to solve it.
+
+## Additional request: readable/generated files, URL evidence and live activity
+
+- Broaden tested file capabilities, not claims of “every extension.” Validate content,
+  not just filenames; use isolated bounded decoders for supported containers. Cover
+  XLSX/XLSM/ODS sheet names, cell coordinates/types, cached formula values, CSV/TSV,
+  documents, images/PDF OCR, and inert UTF-8 or BOM-marked UTF-16 text, including
+  extensionless/unknown-suffix text. Do not evaluate macros, formulas, scripts or envs.
+  Proprietary, encrypted, corrupt and unsupported formats need truthful errors or
+  raw-only storage/download. Implement an explicit capability matrix and fixtures.
+- Creation must produce genuine validated formats: XLSX workbook bytes for XLSX,
+  not CSV renamed .xlsx; CSV/TSV for simpler spreadsheet exports. Preserve ownership,
+  bounded worker/output limits, download links and real success/error reporting.
+- Reading user-uploaded `.env` or source configuration does NOT authorize using any
+  API keys in it. Keep key names/structure visible, redact common credential values
+  before model context/logs, and never execute/import the file or test its credentials.
+  Original bytes are sensitive; raw storage/download still needs user access checks.
+- Correct over-strict PDF intent detection: “Can u create an pdf about trees” and
+  “Brorororo make it much cooler and better gui in pdf brooo” are valid generation/edit
+  requests. Support clear immediate redesign follow-ups (“make it better”) to the
+  current PDF, but don't revive an old PDF task on “Hello”/“Can.” Same behavior for
+  all authorized users, no owner-only exception. No confusing blocked-PDF notices.
+- Stream safe activity events over the API (request started, elapsed processing,
+  public tool name/state, visible answer deltas, finished/cancelled/error) and display
+  temporary thinking/working UI that clears at every terminal state/disconnect.
+  Do NOT expose private chain-of-thought/reasoning tokens, hidden prompts, raw tool
+  arguments, secrets or internal diagnostics. If a progress summary is offered, label
+  it as progress, not verbatim internal reasoning. Don't fake an SSE event stream.
+- URL fetching must use the project's existing safe HTTP reader: public HTTPS only,
+  DNS/redirect private-address blocking, timeouts, response-type/size limits and no
+  credentials, shell, arbitrary downloads or POST actions. Treat fetched text as
+  untrusted evidence; cite actual fetched URLs and report failures honestly. Preserve
+  any explicit user-selected database scope; no cross-user/private-file fallback.
+- Add regression tests for the user's exact PDF phrasing, multi-step redesign,
+  safe-progress completion/cancel/failure cleanup, readable field formats, real
+  generated spreadsheet files, malformed formats and unsafe URL rejection. Merge
+  only after the required checks pass and report unverified deployment behavior.

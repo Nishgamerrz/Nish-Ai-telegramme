@@ -1,7 +1,9 @@
+import {redactText} from './logger.js';
 export const MAX_TELEGRAM_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_WORKSPACE_FILES = 20;
 export const MAX_WORKSPACE_TOTAL_CHARS = 24_000;
 export const MAX_SINGLE_FILE_CHARS = 20_000;
+const NON_TEXT = new Set('pdf zip gz tgz tar 7z rar xlsx xlsm xls xlsb ods doc docx ppt pptx odt odp epub numbers pages pst ost exe dll so wasm bin png jpg jpeg gif webp tif tiff mp3 mp4 wav ogg flac mov sqlite db p12 pfx'.split(' '));
 const TEXT = new Set('srt vtt tex rst properties cfg tmp ipynb fodt fods fodp svg txt md markdown json jsonl csv tsv log rtf xhtml env ics vcf eml mbox bat ps1 js mjs cjs ts tsx jsx py rb go rs java kt c h cpp hpp cs php html htm css scss sql sh lua luau xml yaml yml toml ini conf r swift dart'.split(' '));
 export function getExtension(name) { return String(name).split('.').at(-1).toLowerCase(); }
 export function sanitizeWorkspacePath(name, fallback = 'file.txt') {
@@ -13,15 +15,21 @@ export function guessMediaType(name) {
 export function parseUploadedFileBuffer({ filename, buffer }) {
   if (!Buffer.isBuffer(buffer) || buffer.length > MAX_TELEGRAM_FILE_BYTES) throw new Error('File exceeds 2 MiB upload limit');
   const safe = sanitizeWorkspacePath(filename);
-  if (!TEXT.has(getExtension(safe))) throw new Error('Unsupported format: use UTF-8 text, Markdown, JSON, CSV, logs or source text; PDF, images and archives are not supported');
+  if (NON_TEXT.has(getExtension(safe))) throw new Error('This format requires a supported dedicated decoder; it is not plain text');
   // MIME/extension never override actual byte validation. No binary or archive parsing.
   const prefix = buffer.subarray(0,16).toString('latin1');
   if (/^(%PDF-|PK\x03\x04|\x89PNG|GIF8|\x7fELF|MZ|\xff\xd8|\x1f\x8b)/.test(prefix)) throw new Error('Binary signature is not supported text');
   let text;
-  try { text = new TextDecoder('utf-8',{ fatal:true }).decode(buffer); } catch { throw new Error('File is not valid UTF-8 text'); }
+  let encoding='utf-8';
+  if(buffer[0]===0xff&&buffer[1]===0xfe)encoding='utf-16le';
+  if(buffer[0]===0xfe&&buffer[1]===0xff)encoding='utf-16be';
+  try { text = new TextDecoder(encoding,{ fatal:true }).decode(buffer); } catch { throw new Error('File is not supported Unicode text'); }
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) throw new Error('Binary/control data is not supported text');
   if (!text.trim()) throw new Error('File is empty');
-  return { files:[{ filename:safe,content:text.slice(0,MAX_SINGLE_FILE_CHARS) }], summaryNote:`Read UTF-8 text file ${safe}. Extracted text is limited to 20,000 characters per file and 24,000 characters of initial API context.` };
+  // Environment/config files remain data: never execute assignments or use uploaded keys.
+  text=redactText(text).replace(/-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g,'[REDACTED_PRIVATE_KEY]');
+  text=text.replace(/^(\s*(?:export\s+)?[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|DATABASE_URL|CONNECTION_STRING)[A-Z0-9_]*\s*=)[^\r\n]*/gmi,'$1[REDACTED_SECRET]');
+  return { files:[{ filename:safe,content:text.slice(0,MAX_SINGLE_FILE_CHARS) }], summaryNote:`Read validated ${encoding} text file ${safe} as inert data (extension alone does not establish format). Common secret assignments are redacted from extracted text. Extracted text is limited to 20,000 characters per file and 24,000 characters of initial API context.` };
 }
 export function boundWorkspaceFiles(files) {
   const out = [], seen = new Set(); let chars = 0;
