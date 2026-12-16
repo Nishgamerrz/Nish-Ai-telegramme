@@ -310,7 +310,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
             await workflows.handle(scope,'workflow',`${plan.action} ${JSON.stringify(plan.args)}`,send);return true;
           }finally{agentBusy=false;}
         }
-        if(command==='storage'){await send(`Storage: ${storage.mode}. Configured tiers: ${storage.configuredTiers?.join(', ')||'none'}. Unverified tiers: ${storage.unavailableTiers?.join(', ')||'none'}. Owner access: ${baseAuth.ownerAvailable&&!storage.uncertain?'configured':'disabled'}.`);return true;}
+        if(command==='storage'){await send(`Storage: ${storage.mode}. Database mirror: ${storage.databaseMirrorStatus||'disabled'}. Configured tiers: ${storage.configuredTiers?.join(', ')||'none'}. Unverified tiers: ${storage.unavailableTiers?.join(', ')||'none'}. Owner access: ${baseAuth.ownerAvailable&&!storage.uncertain?'configured':'disabled'}.`);return true;}
         if(command==='providers'){await send(formatProviderStatus(providers?.list()||[]));return true;}
         if(command==='deliveries'){await send(db.prepare('SELECT id,state FROM job_receipts WHERE scope=? ORDER BY created DESC LIMIT 20').all(scope).map(r=>`${r.id}: ${r.state}`).join('\n')||'No deliveries.');return true;}
         if(await workflows.handle(scope,command,args,send))return true;
