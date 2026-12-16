@@ -94,7 +94,7 @@ test('generated file mention gets a working download button and AI send_saved_fi
  const env={TELEGRAM_BOT_TOKEN:'fake-bot',TEMPAICHAT_API_TOKEN:'fake-provider',BOT_CHAT_PASSWORD:'fake-pass',BUSINESS_DB_PATH:join(dir,'bot.sqlite'),TELEGRAM_MODE:'webhook',TELEGRAM_WEBHOOK_URL:'https://example.test/hook',TELEGRAM_WEBHOOK_SECRET:'fake_webhook'};
  const start=()=>startApplication(env,{
  telegramFactory:()=>({getMe:async()=>({id:42}),setMyCommands:async()=>{},setWebhook:async()=>{},deleteMessage:async()=>{},answerCallbackQuery:async id=>acks.push(id),sendMessage:async(id,text,options)=>{if(options?.reply_markup)keyboards.push(options.reply_markup);return{message_id:1};},editMessageText:async()=>{},sendDocument:async(id,name,buffer)=>sends.push({id,name,body:buffer.toString()})}),
- aiFactory:()=>({streamChat:async r=>{calls++;if(calls===1){r.onArtifact({filename:'result.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 generated').toString('base64')});return{content:'Here is **result.pdf**'};}const result=await r.executeTool({name:'send_saved_file',args:{filename:'result.pdf'}});assert.equal(result.ok,true);return{content:'Sent result.pdf.'};}}),
+ aiFactory:()=>({streamChat:async r=>{calls++;if(calls===1){r.onArtifact({filename:'result.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 generated').toString('base64')});return{content:'Here is **result.pdf**'};}if(calls===3){const blocked=await r.executeTool({name:'send_saved_file',args:{filename:'result.pdf'}});assert.equal(blocked.ok,false);r.onArtifact({filename:'unwanted.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 unwanted').toString('base64')});return{content:'Your result.pdf was created.'};}const result=await r.executeTool({name:'send_saved_file',args:{filename:'result.pdf'}});assert.equal(result.ok,true);return{content:'Sent result.pdf.'};}}),
  serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
  });
  const update=text=>handler.handleUpdate({message:{...message(1),message_id:1,text}});
@@ -103,6 +103,7 @@ test('generated file mention gets a working download button and AI send_saved_fi
  const button=keyboards.at(-1).inline_keyboard[0][0];assert.match(button.callback_data,/^file:[a-f0-9]{24}$/);
  await app.shutdown();app=await start();await handler.handleUpdate({callback_query:{id:'callback-1',from:{id:1},message:{chat:{id:1,type:'private'}},data:button.callback_data}});assert.equal(sends.length,2);assert.deepEqual(acks,['callback-1']);
  await update('Please return my earlier document');assert.equal(sends.length,3);assert.equal(sends[2].body,'%PDF-1.4 generated');
+ const buttonsBefore=keyboards.length;await update('Hello ooo');assert.equal(sends.length,3);assert.equal(keyboards.length,buttonsBefore);
  }finally{await app?.shutdown();await rm(dir,{recursive:true,force:true});}
 });
 test('selected database file read enforces current ownership, source availability and deletion',async()=>{

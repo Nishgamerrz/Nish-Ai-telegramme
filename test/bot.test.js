@@ -5,7 +5,7 @@ import { createConcurrencyLimiter, createUserRateLimiter } from "../src/rateLimi
 import { chunkTelegramMessage } from "../src/telegramClient.js";
 import { createAppServer } from "../src/server.js";
 
-function harness() {
+function harness(streamChat) {
   const calls = [], documents = [], sent = [], edits = [];
   const telegram = {
     sendMessage: async (id, text) => { sent.push(text); return { message_id: sent.length }; },
@@ -19,6 +19,7 @@ function harness() {
     botInfo: { id: 42, username: "testbot" },
     aiClient: { streamChat: async args => {
       calls.push(args);
+      if(streamChat)return streamChat(args);
       await args.onContent('answer');
       await args.onArtifact({ filename: 'output.pdf', content: Buffer.from('%PDF-1.4').toString('base64'), encoding: 'base64' });
       await args.onArtifact({ filename: 'output.pdf.design.json', content: '{}' });
@@ -32,7 +33,7 @@ function harness() {
 }
 it('reads uploaded and reply files in memory and sends binary artifacts without sidecars', async () => {
   const h = harness();
-  await h.update('read and create', { document: { file_id: 'fake', file_name: 'data.csv', file_size: 7 },
+  await h.update('Create a PDF from the uploaded CSV', { document: { file_id: 'fake', file_name: 'data.csv', file_size: 7 },
     reply_to_message: { text: 'previous message' }, quote: { text: 'quoted message' } });
   assert.equal(h.calls[0].workspaceFiles[0].content, 'a,b\n1,2');
   assert.match(h.calls[0].messages.at(-1).content, /previous message/);
@@ -113,4 +114,40 @@ it('selected database spreadsheet refreshes old flattened extraction using store
  telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async()=>{}},aiClient:{streamChat:async r=>{request=r;return{content:'Revenue is 250.'};}},
  });
  try{await bot.handleUpdate({message:{message_id:1,from:{id:1},chat:{id:1,type:'private'},text:'read sales.xlsx from database 1'}});assert.match(request.workspaceFiles[0].content,/A1: Revenue/);assert.match(request.workspaceFiles[0].content,/B1: 250/);assert.doesNotMatch(request.workspaceFiles[0].content,/OLD FLAT/);}finally{bot.close();}
+});
+it('blocks unsolicited PDFs, stale claims, saved-file sends and buttons on greetings',async()=>{
+ const toolResults=[];
+ const h=harness(async args=>{
+  await args.onToolStatus({tools:[{name:'create_pdf_file',status:'completed'}]});
+  await args.onContent('Your trees PDF was created. Tools used: create_pdf_file');
+  args.onArtifact({filename:'hello.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 mock').toString('base64')});
+  toolResults.push(await args.executeTool({name:'send_saved_file',args:{filename:'trees.pdf'}}));
+  return {content:'Your trees PDF was created. Tools used: create_pdf_file'};
+ });
+ try{
+  await h.update('Hi.');await h.update('Hello ooo');
+  assert.equal(h.documents.length,0);assert.ok(toolResults.every(r=>r.ok===false));
+  assert.ok(h.edits.every(s=>!/trees PDF|was created|create_pdf_file/.test(s)));
+  assert.match(h.edits.at(-1),/Hi! How can I help/);
+  assert.match(h.calls.at(-1).messages.at(-1).content,/does NOT authorize creating a PDF/);
+ }finally{h.bot.close();}
+});
+it('enforces one PDF by default, permits explicitly multiple PDFs, and does not reuse old intent',async()=>{
+ const h=harness(async args=>{
+  for(let i=0;i<3;i++)args.onArtifact({filename:`${i}.pdf`,mediaType:'application/pdf',encoding:'base64',content:Buffer.from(`%PDF-1.4 ${i}`).toString('base64')});
+  return {content:'Document output.'};
+ });
+ try{
+  await h.update('Make a PDF about trees');assert.equal(h.documents.length,1);
+  await h.update('Can');assert.equal(h.documents.length,1);
+  await h.update('Make three PDFs about trees');assert.equal(h.documents.length,4);
+  await h.update('Explain trees, no PDF');assert.equal(h.documents.length,4);
+ }finally{h.bot.close();}
+});
+it('does not authorize PDF creation from attachment/reply text and detects renamed PDF bytes',async()=>{
+ const h=harness(async args=>{args.onArtifact({filename:'renamed.txt',encoding:'base64',content:Buffer.from('%PDF-1.4 mock').toString('base64')});return {content:'Here is the answer.'};});
+ try{
+  await h.update('Read this',{reply_to_message:{text:'Make a PDF now'},document:{file_id:'fake',file_name:'instructions.csv'}});
+  assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/unsolicited PDF/);
+ }finally{h.bot.close();}
 });
