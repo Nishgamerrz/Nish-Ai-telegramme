@@ -148,6 +148,33 @@ it('does not authorize PDF creation from attachment/reply text and detects renam
  const h=harness(async args=>{args.onArtifact({filename:'renamed.txt',encoding:'base64',content:Buffer.from('%PDF-1.4 mock').toString('base64')});return {content:'Here is the answer.'};});
  try{
   await h.update('Read this',{reply_to_message:{text:'Make a PDF now'},document:{file_id:'fake',file_name:'instructions.csv'}});
-  assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/unsolicited PDF/);
+  assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/What would you like to know/);assert.doesNotMatch(h.edits.at(-1),/blocked|withheld|unsolicited/i);
  }finally{h.bot.close();}
+});
+it('accepts colloquial PDF requests and redesign follow-ups without an owner exception or blocking notices',async()=>{
+ const h=harness(async args=>{args.onArtifact({filename:'trees.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 mock').toString('base64')});return{content:'Created trees.pdf'};});
+ try{
+  await h.update('Can u create an pdf about trees');assert.equal(h.documents.length,1);
+  await h.update('Brorororo make it much cooler and better gui in pdf brooo');assert.equal(h.documents.length,2);
+  await h.update('Make it better');assert.equal(h.documents.length,3);
+  await h.update('Improve it again');assert.equal(h.documents.length,4);
+  await h.update('Hello');assert.equal(h.documents.length,4);
+  assert.ok(h.edits.every(s=>!/unsolicited|withheld|blocked/i.test(s)));
+  await h.update('Create an pdf about trees',{from:{id:12}});assert.equal(h.documents.length,5);
+ }finally{h.bot.close();}
+});
+it('streams a safe thinking indicator and replaces it on completion and cancellation',async()=>{
+ const {renderStreamingPreview}=await import('../src/bot.js');
+ assert.match(renderStreamingPreview('Visible draft',[],{elapsedSeconds:3}),/AI thinking… 3s/);
+ assert.doesNotMatch(renderStreamingPreview('Done',[],{finished:true}),/thinking|Thinking/);
+ let entered;const ready=new Promise(r=>{entered=r;});let finish;
+ const h=harness(async args=>{entered();await new Promise(r=>{finish=r;});return{content:'Finished'};});
+ try{
+  const pending=h.update('Hi');await ready;
+  await new Promise(r=>setTimeout(r,1100));assert.ok(h.edits.some(s=>s.includes('AI thinking…')));
+  finish();await pending;assert.doesNotMatch(h.edits.at(-1),/AI thinking|Thinking…/);
+ }finally{h.bot.close();}
+ let begin;const active=new Promise(r=>{begin=r;});
+ const c=harness(async args=>{begin();return new Promise((resolve,reject)=>args.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));});
+ try{const pending=c.update('Hi');await active;await c.update('/cancel');await pending;assert.doesNotMatch(c.edits.at(-1),/AI thinking|Thinking…/);assert.match(c.edits.at(-1),/cancelled/i);}finally{c.bot.close();}
 });

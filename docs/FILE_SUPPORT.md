@@ -144,3 +144,21 @@ Additional raw UTF-8 formats: `.srt`, `.vtt`, `.tex`, `.rst`, `.properties`, `.c
 subtitle rendering or a promise of formatted flat-ODF conversion. No format is made
 readable merely by renaming its extension. Proprietary/legacy/encrypted formats listed
 as original-only above remain unsupported for AI interpretation.
+
+## Unicode text and configuration fields
+
+In addition to named text extensions, unknown-suffix and extensionless files may be
+read as **validated UTF-8 or BOM-marked UTF-16LE/BE text**, subject to the same binary
+signature/control-byte and size checks. This is inert text fallback, not a decoder for
+arbitrary binary formats. Known binary/container formats still require dedicated
+supported decoders and are not accepted as plain text. A renamed XLS/PST/executable is
+not made readable. Existing XLSX/XLSM/ODS stored-cell extraction remains supported;
+macros, formulas and uploaded programs are never run.
+
+`.env`, `.env.production`, config and source fields can be read as data. Common
+TOKEN/SECRET/PASSWORD/API_KEY/PRIVATE_KEY/DATABASE_URL/CONNECTION_STRING assignment
+values are replaced in extracted text with `[REDACTED_SECRET]`, while field names and
+ordinary settings remain visible. This is limited pattern-based redaction, not complete
+secret detection. Do not upload live credentials. Original saved bytes are unchanged
+and sensitive; authorized raw download can still contain them. Uploaded API keys are
+never applied to the bot environment or used for network requests.
