@@ -1,3 +1,4 @@
+import {resourceBudget as defaultResourceBudget} from './resourceBudget.js';
 import {createHash} from 'node:crypto';
 import {telegramOutputPolicy,pdfTool,pdfClaim,inlineReplyWithoutPdfClaims,CAPABILITY_RULE,isCapabilitiesRequest,capabilityKind,usesPriorTaskContext} from './telegramOutputPolicy.js';
 import {fileButtons} from './fileButtons.js';
@@ -127,7 +128,7 @@ export async function withStreamRecovery(task,{signal,idleMs=45000,totalMs=90000
 }
 export const safeRecoveryRequest=text=>/^(?:hi|hello|hey|what can (?:u|you) do|what are your capabilities|help me get started)[.!?\s]*$/i.test(String(text).trim())||isCapabilitiesRequest(text);
 
-export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, business, media, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger,
+export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, business, media, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger, resourceBudget=defaultResourceBudget,
   botInfo = { id: null, username: "" } }) {
   const transport=telegram;
   telegram={...transport};
@@ -221,6 +222,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
           return;
         }
         if (command && !["ask", "chat", "agent"].includes(command)) { await send("Use /help for supported commands."); return; }
+        if(!resourceBudget.check().allowed){await send('The service is under memory or CPU pressure. No new AI/file task was started; please retry shortly.');return;}
         if (busy.has(key)) { await send("Please wait for your current reply to finish."); return; }
         busy.add(key);
         turns.set(key,turnController);
