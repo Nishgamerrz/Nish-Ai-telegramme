@@ -227,6 +227,7 @@ export function createNishAiClient({
     executeTool,
     onContent,
     onToolStatus,
+    onActivity,
     signal: callerSignal,
   }) {
     let safeMessages = normalizeApiMessages(messages);
@@ -491,7 +492,7 @@ export function createNishAiClient({
                 await Promise.all(pendingAsyncCallbacks);
                 pendingAsyncCallbacks.length = 0;
               },
-              onActivity: () => armTimer(idleTimeoutMs, "idle"),
+              onActivity: () => {armTimer(idleTimeoutMs, "idle");onActivity?.();},
               signal: masterAbort.signal,
             }
           );

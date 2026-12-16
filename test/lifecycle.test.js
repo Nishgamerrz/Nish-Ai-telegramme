@@ -129,7 +129,7 @@ it('stalled visible progress times out even if upstream never finishes; /cancel 
  const begin=new Promise(r=>{started=r;});
  const bot=createBotHandler({config:{requestIdleTimeoutMs:15,requestTotalTimeoutMs:1000,streamEditIntervalMs:1},rateLimiter:createUserRateLimiter(),concurrencyLimiter:limiter,telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async(c,id,text)=>edits.push(text)},aiClient:{streamChat:async args=>{calls++;await args.onContent('One');started();return new Promise(()=>{});}}});
  const update=text=>bot.handleUpdate({message:{message_id:1,from:{id:1},chat:{id:1,type:'private'},text}});
- try{await update('hello');assert.match(edits.at(-1),/stalled/);assert.equal(limiter.activeCount,0);
+ try{await update('hello');assert.match(edits.at(-1),/stopped responding/);assert.equal(limiter.activeCount,0);
  const active=update('hello again');await begin;await new Promise(r=>setTimeout(r,2));await update('/cancel');await active;assert.equal(limiter.activeCount,0);assert.equal(calls,2);
  }finally{bot.close();}
 });

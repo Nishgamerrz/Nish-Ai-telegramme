@@ -66,3 +66,8 @@ test('startup diagnostics identify missing config and mounts without exposing va
  assert.equal(issues.some(x=>x.code==='MISSING_BOT_OWNER_PASSWORD'),false);assert.ok(issues.some(x=>x.code==='STORAGE_DIRECTORY_UNAVAILABLE'));assert.ok(issues.some(x=>x.code==='TELEGRAM_AUTH'&&x.status===401));assert.doesNotMatch(JSON.stringify(issues),/fake-secret|raw diagnostic|definitely-not/);
  assert.equal(startupDiagnostics({}, {startupStage:'arbitrary-secret'})[0].code,'MISSING_TELEGRAM_BOT_TOKEN');
 });
+test('human-readable provider status does not equate HTTP 200 or unknown quota with completion/exhaustion',async()=>{
+ const {formatProviderStatus}=await import('../src/providers.js');
+ const text=formatProviderStatus([{id:'nish',model:'upstream-managed',httpStatus:200,quota:'unknown',billingCredits:'unknown'}]);
+ assert.match(text,/Last observed HTTP: 200/);assert.match(text,/does not confirm a completed reply/);assert.match(text,/do not mean exhausted/);assert.doesNotMatch(text,/httpStatus|observedAt/);
+});

@@ -120,3 +120,32 @@ rendered-image check where branding may be paths/pixels. Validate real output fi
 open correctly and still contain user text/citations. Report coverage limits; tests on
 plain strings are not proof that the binary PDF is unbranded. Existing saved files
 should not be silently rewritten. Follow the earlier check-before-merge instructions.
+
+## Telegram renderer update: self-contained SVG page supported
+
+The bot now has a bounded local SVG-canvas-to-PDF path for explicitly requested PDFs.
+Return genuine self-contained SVG page artwork as an artifact when you can create a
+custom layout; Telegram will rasterize that artwork into a PDF page with empty vendor
+metadata, without adding a fixed header/footer. Safe internal gradients and local
+fragment refs work; no external images, network resources, scripts, DTDs or foreignObject.
+When one custom SVG and a parallel PDF export are returned for a single-PDF request,
+Telegram prefers the SVG. Keep the actual topic/content when improving layout; do not
+replace trees/conservation content with a tutorial about GUI principles.
+
+This does not repair the upstream PDF tool's template/default footer or make opaque
+binary PDFs editable. You still must fix the upstream renderer and test actual bytes.
+Return only the requested finished artifact(s), not redundant differently named copies,
+and distinguish real tool success from failure. The bot now deduplicates identical
+artifact bytes, delays final success confirmation until delivery and avoids redundant
+post-attachment download buttons; explicit saved-file downloads remain available.
+
+## Silent stream recovery update
+
+Telegram now feeds real SSE byte activity/heartbeats into its watchdog, avoiding false
+visible-progress stalls, and retries once only for allowlisted introductory read-only
+chat with no content, tool activity or artifact evidence. It never replays document edits
+or consequential actions. Provider HTTP 200 is explicitly described as headers only,
+not stream completion; unknown quota remains unknown. Ensure your stream flushes real
+heartbeat frames during long operations, respects cancellation and total deadlines,
+and emits terminal success/failure. Heartbeats must not conceal a permanently stuck
+job. Do not stream raw hidden reasoning or secrets as a supposed heartbeat/progress UI.

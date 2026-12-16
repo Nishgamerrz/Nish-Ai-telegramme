@@ -5,7 +5,7 @@ import { createConcurrencyLimiter, createUserRateLimiter } from "../src/rateLimi
 import { chunkTelegramMessage } from "../src/telegramClient.js";
 import { createAppServer } from "../src/server.js";
 
-function harness(streamChat) {
+function harness(streamChat,settings={}) {
   const calls = [], documents = [], sent = [], edits = [];
   const telegram = {
     sendMessage: async (id, text) => { sent.push(text); return { message_id: sent.length }; },
@@ -13,7 +13,7 @@ function harness(streamChat) {
     downloadFile: async () => Buffer.from('a,b\n1,2'),
     sendDocument: async (id, name, bytes) => documents.push({ name, bytes: Buffer.from(bytes) }),
   };
-  const bot = createBotHandler({ config: { streamEditIntervalMs: 400 }, telegram,
+  const bot = createBotHandler({ config: { streamEditIntervalMs: 400,...settings }, telegram,
     rateLimiter: createUserRateLimiter({ maxPerMinute: 20 }),
     concurrencyLimiter: createConcurrencyLimiter({ maxConcurrent: 2 }),
     botInfo: { id: 42, username: "testbot" },
@@ -177,4 +177,26 @@ it('streams a safe thinking indicator and replaces it on completion and cancella
  let begin;const active=new Promise(r=>{begin=r;});
  const c=harness(async args=>{begin();return new Promise((resolve,reject)=>args.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));});
  try{const pending=c.update('Hi');await active;await c.update('/cancel');await pending;assert.doesNotMatch(c.edits.at(-1),/AI thinking|Thinking…/);assert.match(c.edits.at(-1),/cancelled/i);}finally{c.bot.close();}
+});
+it('uses the actual custom SVG canvas for PDF requests, not a parallel upstream PDF template',async()=>{
+ const {PDFDocument}=await import('pdf-lib');
+ const h=harness(async args=>{
+  args.onArtifact({filename:'old.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 upstream template').toString('base64')});
+  const content='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480"><defs><linearGradient id="g"><stop stop-color="green"/><stop offset="1" stop-color="lime"/></linearGradient></defs><rect width="320" height="480" fill="url(#g)"/><text x="20" y="60">Trees</text></svg>';
+  args.onArtifact({filename:'custom.svg',mediaType:'image/svg+xml',content});
+  return{content:'Created custom.svg with a custom tree design.'};
+ });
+ try{await h.update('Create a custom trees PDF');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'custom.pdf');const doc=await PDFDocument.load(h.documents[0].bytes,{updateMetadata:false});assert.deepEqual(doc.getPage(0).getSize(),{width:320,height:480});assert.equal(doc.getCreator(),'');assert.match(h.edits.at(-1),/Attached: custom.pdf/);}finally{h.bot.close();}
+});
+it('deduplicates same bytes under different filenames and corrects failed rendering claims',async()=>{
+ const h=harness(async args=>{for(const filename of ['one.pdf','two.pdf'])args.onArtifact({filename,mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 same').toString('base64')});return{content:'Created PDF files.'};});
+ try{await h.update('Create two PDFs');assert.equal(h.documents.length,1);}finally{h.bot.close();}
+ const bad=harness(async args=>{args.onArtifact({filename:'bad.svg',mediaType:'image/svg+xml',content:'<svg><image href="https://example.com/x.png"/></svg>'});return{content:'Created bad.pdf and delivered it.'};});
+ try{await bad.update('Create a PDF');assert.equal(bad.documents.length,0);assert.match(bad.edits.at(-1),/No file delivery is confirmed/);assert.doesNotMatch(bad.edits.at(-1),/Created bad.pdf/);}finally{bad.bot.close();}
+});
+
+it('What can u do automatically reconnects once without showing a stalled error',async()=>{
+ let attempts=0;
+ const h=harness(async args=>{attempts++;if(attempts===1)return new Promise(()=>{});return{content:'I can answer questions and help with files.'};},{requestIdleTimeoutMs:20,requestTotalTimeoutMs:2000});
+ try{await h.update('What can u do');assert.equal(attempts,2);assert.match(h.edits.at(-1),/I can answer questions/);assert.ok([...h.sent,...h.edits].every(s=>!/Reply stalled|use \/providers/.test(s)));}finally{h.bot.close();}
 });

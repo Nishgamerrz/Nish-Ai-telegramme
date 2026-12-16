@@ -21,3 +21,8 @@ export async function boundedJson(response,maxBytes=1000000){
  try{while(true){const {done,value}=await reader.read();if(done)break;count+=value.byteLength;if(count>maxBytes)throw new Error('Provider result too large');chunks.push(Buffer.from(value));}return JSON.parse(Buffer.concat(chunks).toString());}
  finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
+
+export function formatProviderStatus(rows=[]){
+ if(!rows.length)return 'No configured provider observations are available.';
+ return rows.map(row=>`${row.id} (${row.model})\nLast observed HTTP: ${row.httpStatus??'not observed'}\nQuota: ${row.quota??'unknown'}; billing credits: ${row.billingCredits??'unknown'}${row.retryAt?`\nCooldown until: ${new Date(row.retryAt).toISOString()}`:''}`).join('\n\n')+'\n\nHTTP 200 alone does not confirm a completed reply. A stream can still go silent after its headers arrive. Unknown quota/credits do not mean exhausted.';
+}

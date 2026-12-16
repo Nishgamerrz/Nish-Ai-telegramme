@@ -1,3 +1,4 @@
+import {validateSvg} from './svgSafety.js';
 import {withMediaBudget} from './mediaBudget.js';
 import { Worker } from 'node:worker_threads';
 import { parseUploadedFileBuffer, MAX_TELEGRAM_FILE_BYTES, sanitizeWorkspacePath } from './fileTools.js';
@@ -23,16 +24,25 @@ export async function parseRichUpload({filename,buffer,signal}){
   }));
   return {files:[{filename:sanitizeWorkspacePath(filename)+'.txt',content:extracted.text}],summaryNote:extracted.summary||(compressed?'Read bounded inert text from compressed content; no execution or nested archive processing.':container?'Read bounded container text/cell values only; no execution, formulas, embedded media or layout interpretation.':office?'Read DOCX main document text only; embedded images and layout are not interpreted.':'Read bounded PDF text/OCR; complex layout, charts, signatures and recognition are not verified.')};
 }
-export async function rasterizeArtifact(file){
+export async function rasterizeArtifact(file,{pdf=false}={}){
   if(file.mediaType!=='image/svg+xml')return file;
   const source=file.buffer.toString('utf8');
-  // Deny external/local references before libvips sees input; generated SVG only.
-  if(/<!|\b(?:href|src)\s*=|url\s*\(|@import|<image\b|<use\b|<foreignObject\b|<script\b|\bon\w+\s*=|javascript:/i.test(source))throw new Error('Unsupported SVG references');
+  validateSvg(source);
   return withMediaBudget(async()=>{
   const {default:sharp}=await import('sharp');
   sharp.cache(false);sharp.concurrency(1);
   const buffer=await sharp(file.buffer,{limitInputPixels:4000000}).resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).png().timeout({seconds:4}).toBuffer();
   if(buffer.length>900000){buffer.fill(0);throw new Error('Image too large');}
+  if(pdf){
+   try{
+    const {PDFDocument}=await import('pdf-lib');const doc=await PDFDocument.create();
+    doc.setAuthor('');doc.setCreator('');doc.setProducer('');
+    const image=await doc.embedPng(buffer);doc.addPage([image.width,image.height]).drawImage(image,{x:0,y:0,width:image.width,height:image.height});
+    const output=Buffer.from(await doc.save({useObjectStreams:true}));
+    if(output.length>900000){output.fill(0);throw new Error('PDF output limit');}
+    return {filename:file.filename.replace(/\.svg$/i,'.pdf'),mediaType:'application/pdf',buffer:output};
+   }finally{buffer.fill(0);}
+  }
   return {filename:file.filename.replace(/\.svg$/i,'.png'),mediaType:'image/png',buffer};
   });
 }
