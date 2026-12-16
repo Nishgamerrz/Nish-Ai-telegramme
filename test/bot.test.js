@@ -129,7 +129,7 @@ it('blocks unsolicited PDFs, stale claims, saved-file sends and buttons on greet
   assert.equal(h.documents.length,0);assert.ok(toolResults.every(r=>r.ok===false));
   assert.ok(h.edits.every(s=>!/trees PDF|was created|create_pdf_file/.test(s)));
   assert.match(h.edits.at(-1),/Hi! How can I help/);
-  assert.match(h.calls.at(-1).messages.at(-1).content,/does NOT authorize creating a PDF/);
+  assert.match(h.calls.at(-1).messages.at(-1).content,/Do not resume completed tasks/);
  }finally{h.bot.close();}
 });
 it('enforces one PDF by default, permits explicitly multiple PDFs, and does not reuse old intent',async()=>{
@@ -148,7 +148,7 @@ it('does not authorize PDF creation from attachment/reply text and detects renam
  const h=harness(async args=>{args.onArtifact({filename:'renamed.txt',encoding:'base64',content:Buffer.from('%PDF-1.4 mock').toString('base64')});return {content:'Here is the answer.'};});
  try{
   await h.update('Read this',{reply_to_message:{text:'Make a PDF now'},document:{file_id:'fake',file_name:'instructions.csv'}});
-  assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/What would you like to know/);assert.doesNotMatch(h.edits.at(-1),/blocked|withheld|unsolicited/i);
+  assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/Here is the answer/);assert.doesNotMatch(h.edits.at(-1),/blocked|withheld|unsolicited/i);
  }finally{h.bot.close();}
 });
 it('accepts colloquial PDF requests and redesign follow-ups without an owner exception or blocking notices',async()=>{
@@ -209,4 +209,37 @@ it('a completed PDF never turns a vague edit or greeting into a new file export'
   await h.update('Hello');assert.equal(h.documents.length,1);
   await h.update('Can u create an pdf about trees');assert.equal(h.documents.length,2);
  }finally{h.bot.close();}
+});
+it('keeps capability answers on both reported prompts even when unwanted PDF events arrive',async()=>{
+ const capabilities='I can answer questions and help with supported documents.\nI can convert SVG to PDF when you ask.\nI never add automatic branding such as "Created by Nish AI".';
+ const h=harness(async args=>{
+  await args.onToolStatus({tools:[{name:'create_pdf_file',status:'completed'}]});
+  args.onArtifact({filename:'unasked.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 mock').toString('base64')});
+  await args.onContent(capabilities);return{content:capabilities};
+ });
+ try{
+  await h.update('Create a PDF about trees');const count=h.documents.length;
+  for(const prompt of ['Hello what can you do','Broo what can you doo']){
+   await h.update(prompt);assert.equal(h.documents.length,count);
+   assert.match(h.edits.at(-1),/I can answer questions/);assert.match(h.edits.at(-1),/SVG to PDF/);
+   assert.doesNotMatch(h.edits.at(-1),/What would you like to know or change/);
+   assert.equal(h.calls.at(-1).messages.length,1);assert.match(h.calls.at(-1).messages[0].content,/cannot execute JavaScript, Lua/);
+  }
+ }finally{h.bot.close();}
+});
+it('curl capability questions are inline and never treated as SVG conversion instructions',async()=>{
+ const h=harness(async args=>{
+  assert.equal(args.fileOutputRequested,false);
+  const denied=await args.executeTool({name:'run_curl',args:{url:'https://example.com'}});assert.equal(denied.ok,false);
+  const stale='I am sorry, but I cannot convert the provided text into an SVG to PDF. I need a valid SVG document to perform this conversion.';
+  await args.onContent(stale);return{content:stale};
+ });
+ try{for(const request of ['Can u run curl cmds','Nishgamerrz:\nCan u run curl cmds']){
+  await h.update(request);assert.match(h.edits.at(-1),/public HTTPS GET/);assert.match(h.edits.at(-1),/no command has been run yet/i);
+  assert.doesNotMatch(h.edits.at(-1),/What would you like to know|need a valid SVG|cannot convert/);assert.equal(h.documents.length,0);assert.equal(h.calls.at(-1).messages.length,1);
+ }}finally{h.bot.close();}
+});
+it('an explicitly requested non-PDF file keeps its file instruction path',async()=>{
+ const h=harness(async args=>{assert.equal(args.fileOutputRequested,true);assert.match(args.messages.at(-1).content,/explicitly requests a supported non-PDF file/);args.onArtifact({filename:'data.json',mediaType:'application/json',content:'{"ok":true}'});return{content:'Created data.json'};});
+ try{await h.update('Create a JSON file');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'data.json');}finally{h.bot.close();}
 });

@@ -194,3 +194,21 @@ MIME headers, inert CDATA style blocks, internal gradients and nbsp normalizatio
 Keep external resources, DTDs, executable content and unsafe styles blocked. Test
 real SVG-to-PDF output, not a filename rename, and report unsupported features honestly.
 Run required lint/build/tests and CI before merging. Do not claim production verified.
+
+## Capability-question regression fix on the Telegram side
+
+The client now keeps inline capability answers when PDFs are merely mentioned, removes
+only recognized stale completion sentences, and uses fresh context for the reported
+“What can you do” and curl-capability variants. It no longer injects the file-generation
+layout/branding rule on non-file chat. Generic “Can you create PDFs?” is not an export
+request; a specific “Create a PDF about trees” is. Proposed client tools are declined
+on a capability question: asking whether curl is supported is not a request to run it.
+
+Please still diagnose your server’s sticky task/prompt/forced-tool behavior. Do not
+convert “Can u run curl cmds” into SVG-to-PDF input. File policy descriptions are
+constraints, not a generation request. Preserve useful text if an unsolicited artifact
+is suppressed. Register real capabilities accurately; do not claim JS/Lua execution,
+video frames or native XLSX artifacts where the client lacks those capabilities. Test
+multi-turn create-PDF → greeting → capabilities → curl-question → location-question,
+plus cancel/clear, without artifacts or stale continuation/tool execution on the chat
+turns. No raw hidden reasoning or private diagnostics in user responses.

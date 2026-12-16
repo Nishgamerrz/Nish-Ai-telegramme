@@ -8,16 +8,35 @@ export function telegramOutputPolicy(request){
   /\bpdfs?\b[\s\S]{0,120}\b(?:improve|redesign|restyle|update|edit|enhance|revise|polish|cooler|better)\b/i.test(text)||
   /\b(?:want|need)\s+(?:an?\s+)?pdfs?\b/i.test(text)||
   /^(?:an?\s+)?pdf(?:\s+please)?[.!]?$/i.test(text)||/\bpdf\s+(?:banao|bana do)\b/i.test(text));
- const pdf=!noPdf&&explicit;
+ const pdf=!noPdf&&!isCapabilitiesRequest(text)&&explicit;
  const multiple=pdf&&/\b(?:multiple|several|separate|two|three|four|[2-4])\s+(?:\w+\s+){0,3}(?:pdfs|documents|files)\b/i.test(text);
  const saved=!noPdf&&/\b(?:send|return|download|attach|open|show|give)\b[\s\S]{0,120}\b(?:file|files|document|documents|pdf|report|it|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
- const files=/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b/i.test(text);
+ const files=!isCapabilitiesRequest(text)&&/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b/i.test(text);
  const offer=saved||files||/\b(?:pin|find|locate|select)\b[\s\S]{0,120}\b(?:file|files|document|pdf|report|sheet|spreadsheet|workbook|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
  return {pdf,maximumPdfs:multiple?4:1,saved,files,offer};
 }
 export const pdfTool=name=>/^(?:create|generate|make|export)_pdf(?:_file)?$/i.test(String(name));
-export const pdfClaim=text=>/\b(?:created|generated|prepared|attached)\b[^!?\n]{0,180}\bpdf\b|\bpdf\b[^!?\n]{0,180}\b(?:created|generated|attached|ready)\b|\bcreate_pdf_file\b/i.test(String(text));
+// Match completion assertions, not capability descriptions, disclaimers or questions.
+export const pdfClaim=text=>/\b(?:i|we)(?:(?:['’]ve)|\s+have)?\s+(?:just\s+)?(?:created|generated|prepared|attached|made|exported)\b[^!?\n]{0,180}\bpdf\b|\b(?:your|the|this)\b[^!?\n]{0,100}\bpdf\b[^!?\n]{0,100}\b(?:is|was|has been)\s+(?:created|generated|attached|ready)\b|\bpdf\s+(?:is|was)\s+(?:ready|attached)\b/i.test(String(text));
+export const CAPABILITY_RULE='Describe Telegram capabilities accurately: the virtual CLI cannot execute JavaScript, Lua or host programs. No sampled-video-frame interpretation is implemented here. Supported spreadsheet uploads can be read, but do not claim native XLSX artifact generation is supported by this client. Supported generated outputs are validated text/source, JSON/CSV, SVG images and explicitly requested PDFs. Web/vision features depend on configured available tools. Mentioning PDF capabilities does not authorize creating a file.';
+export function capabilityKind(request){
+ const text=String(request).trim().replace(/^[A-Za-z0-9_]{1,64}:\s*/, '').replace(/^(?:(?:hello+|hi+|hey+|bro+[ro]*|please)[,\s!.]+)+/i,'');
+ if(/^what\s+can\s+(?:u|you)\s+do+[.!?\s]*$|^what are your capabilities[.!?\s]*$/i.test(text))return 'general';
+ if(/^can\s+(?:u|you)\s+(?:run|use|execute)\s+curl(?:\s+(?:cmds?|commands?))?[.!?\s]*$/i.test(text))return 'curl';
+ if(/^can\s+(?:u|you)\s+(?:create|make|generate|convert|read|analyze|analyse)\s+(?:pdfs?|files?|spreadsheets?|images?|svgs?|documents?)(?:\s+(?:files?|to pdf))?[.!?\s]*$/i.test(text))return 'files';
+ return null;
+}
+export const isCapabilitiesRequest=request=>capabilityKind(request)!==null;
+const staleConversionError=text=>/\b(?:cannot|can't|unable|sorry)\b[^!?\n]{0,150}\bconvert\b[^!?\n]{0,150}\bsvg\b|\b(?:need|require)\b[^!?\n]{0,60}\bvalid svg\b/i.test(text);
+export function inlineReplyWithoutPdfClaims(text,request){
+ if(!String(text||'').trim())return '';
+ const kind=capabilityKind(request);
+ const clean=String(text||'').split('\n').map(line=>line.split(/(?<=[.!?])\s+(?=[A-Z])/u).filter(sentence=>!pdfClaim(sentence)&&!(['general','curl'].includes(kind)&&staleConversionError(sentence))&&!/^\s*(?:Tools? used:\s*)?create_pdf_file\b/i.test(sentence)).join(' ')).filter(line=>!/^\s*Tools? used:.*\bcreate_pdf_file\b/i.test(line)).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+ return clean||withheldPdfReply(request);
+}
 export function withheldPdfReply(request){
+ if(capabilityKind(request)==='curl')return 'Yes—when enabled and authorized, I can use restricted curl-style tools for bounded public HTTPS GET requests. They are not a host shell: no POST actions, private/local addresses, credentials, pipes or arbitrary program execution. Tell me the public URL you want to read; no command has been run yet.';
+ if(isCapabilitiesRequest(request))return 'I can answer questions, explain and rewrite text, help with code, and analyze supported uploaded documents and spreadsheets. I can offer your authorized saved files and create supported files when you ask. Web and image features depend on the available services. The virtual CLI does not execute uploaded programs.';
  return /^(?:hi|hello|hey|hello\s+ooo)[.!\s]*$/i.test(String(request).trim())
   ? 'Hi! How can I help you today?'
   : 'What would you like to know or change?';

@@ -75,7 +75,7 @@ describe("Nish AI API Client", () => {
     assert.equal(capturedBodies[0].memorySummary, "Earlier user asked about Node.js.");
     assert.equal(capturedBodies[0].messages[0].role,"user");
     assert.match(capturedBodies[0].messages[0].content,/What is happening\?/);
-    assert.match(capturedBodies[0].messages[0].content,/no automatic branding/);
+    assert.doesNotMatch(capturedBodies[0].messages[0].content,/Generated-file requirements/);
 
     assert.equal(result.content, "Based on search, here is your answer.");
     assert.ok(!result.content.includes("SECRET INTERNAL CHAIN OF THOUGHT"));
@@ -332,4 +332,10 @@ it('dispatches the pin_file handoff and returns its real application result',asy
  }});
  await client.streamChat({messages:[{role:'user',content:'Show my report file'}],executeTool:async call=>{executed=call;return {ok:true,content:'Download button shown'};}});
  assert.equal(executed.name,'pin_file');assert.equal(calls,2);
+});
+it('ordinary chat does not receive document-generation instructions',async()=>{
+ let payload;
+ const ai=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fake-test-only',fetchImpl:async(url,init)=>{payload=JSON.parse(init.body);return sseResponse([{type:'content',delta:'Yes, restricted public HTTPS GET tools are available when enabled.'},{type:'done'}]);}});
+ await ai.streamChat({messages:[{role:'user',content:'Can u run curl cmds'}]});
+ assert.deepEqual(payload.messages,[{role:'user',content:'Can u run curl cmds'}]);
 });
