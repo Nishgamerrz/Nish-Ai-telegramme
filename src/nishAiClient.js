@@ -476,8 +476,9 @@ export function createNishAiClient({
 
                 case "error":
                   streamError = new NishAiError(
-                    "Nish AI encountered a temporary upstream issue while generating the reply. Please try again.",
-                    { code: String(event.code || "STREAM_ERROR").slice(0, 64) }
+                    "The reply service could not finish this response. Please retry shortly.",
+                    // Remote codes are untrusted data, not local retry/cancellation policy.
+                    { code: "STREAM_ERROR" }
                   );
                   break;
 

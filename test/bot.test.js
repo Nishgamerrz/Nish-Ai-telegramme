@@ -309,3 +309,15 @@ it('unsupported XLSX capability claims are replaced with bounded truthful client
  const h=harness(async()=>({content:'I can create downloadable Office Open XML spreadsheet files (.xlsx). I can recall all past chats.'}));
  try{await h.update('What can u do');assert.match(h.edits.at(-1),/does not generate native XLSX/);assert.match(h.edits.at(-1),/not every past chat/);assert.doesNotMatch(h.edits.at(-1),/I can create downloadable Office/);}finally{h.bot.close();}
 });
+it('real SSE provider-specific errors cannot bypass weather retry and plain failure handling',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let fetches=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fake-token',fetchImpl:async()=>{
+  fetches++;return new Response('data: '+JSON.stringify({type:'error',code:'PROVIDER_ERROR',message:'private diagnostics'})+'\n\ndata: {"type":"done"}\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ const h=harness(args=>client.streamChat(args));
+ try{
+  await h.update('Hello can u tell the current temp of dehli');
+  assert.equal(fetches,2);assert.match(h.edits.at(-1),/No current reading is confirmed/);
+  assert.doesNotMatch(h.edits.at(-1),/Nish AI encountered|upstream|private diagnostics/);
+ }finally{h.bot.close();}
+});

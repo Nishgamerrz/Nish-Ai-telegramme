@@ -339,3 +339,12 @@ it('ordinary chat does not receive document-generation instructions',async()=>{
  await ai.streamChat({messages:[{role:'user',content:'Can u run curl cmds'}]});
  assert.deepEqual(payload.messages,[{role:'user',content:'Can u run curl cmds'}]);
 });
+
+it('normalizes arbitrary SSE error codes so remote errors cannot bypass retry policy or expose diagnostics',async()=>{
+ for(const code of ['PROVIDER_FAILURE','INTERNAL_ERROR','CANCELLED','STORAGE_CONFLICT','',null]){
+  const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fake-token',fetchImpl:async()=>sseResponse([{type:'error',code,message:'private-provider-diagnostic'},{type:'done'}])});
+  await assert.rejects(()=>client.streamChat({messages:[{role:'user',content:'current temperature in Delhi'}]}),error=>{
+   assert.equal(error.code,'STREAM_ERROR');assert.doesNotMatch(error.userMessage,/private-provider|upstream/);return true;
+  });
+ }
+});
