@@ -126,10 +126,10 @@ export async function withStreamRecovery(task,{signal,idleMs=45000,totalMs=90000
   }
  },totalMs,{signal});
 }
-export const isCurrentWeatherRequest=text=>/\b(?:current|now|today|right now)\b/i.test(String(text))&&/\b(?:temp|temperature|weather)\b/i.test(String(text))&&!/\b(?:create|make|send|save|remember|schedule|remind|delete|buy|pay|post|upload|convert)\b/i.test(String(text));
+export const isCurrentWeatherRequest=text=>/\b(?:temp|temperature|weather)\b/i.test(String(text))&&!/\b(?:yesterday|historical|history|last week|last year|tomorrow|forecast|convert|celsius|fahrenheit)\b/i.test(String(text))&&!/\b(?:create|make|send|save|remember|schedule|remind|delete|buy|pay|post|upload|convert)\b/i.test(String(text));
 export const safeRecoveryRequest=text=>/^(?:hi|hello|hey|what can (?:u|you) do|what are your capabilities|help me get started)[.!?\s]*$/i.test(String(text).trim())||isCapabilitiesRequest(text)||isCurrentWeatherRequest(text);
 
-export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, business, media, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger, resourceBudget=defaultResourceBudget,
+export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, business, media, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger, resourceBudget=defaultResourceBudget, now=Date.now,
   botInfo = { id: null, username: "" } }) {
   const transport=telegram;
   telegram={...transport};
@@ -150,6 +150,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
   // Hard global RAM cap: 64 conversations, 16k chars each, 15-minute idle TTL.
   const cache = new Map();
   const busy = new Set();
+  const busyNotified=new Set(),failureCooldowns=new Map();
   const turns=new Map();
   const controllers = new Set();
   const activeArtifacts = new Set();
@@ -224,7 +225,13 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
         }
         if (command && !["ask", "chat", "agent"].includes(command)) { await send("Use /help for supported commands."); return; }
         if(!resourceBudget.check().allowed){await send('The service is under memory or CPU pressure. No new AI/file task was started; please retry shortly.');return;}
-        if (busy.has(key)) { await send("Please wait for your current reply to finish."); return; }
+        const cooldown=failureCooldowns.get(key);
+        if(cooldown&&cooldown.until>now()){
+          if(!cooldown.notified){cooldown.notified=true;await send(`The reply service recently failed. Please wait ${Math.ceil((cooldown.until-now())/1000)} seconds before retrying. No new AI request was started. /start and /cancel still work.`);}
+          return;
+        }
+        if(cooldown)failureCooldowns.delete(key);
+        if (busy.has(key)) { if(!busyNotified.has(key)){busyNotified.add(key);await send("A reply is still active. Use /cancel to stop it before sending another request.");} return; }
         busy.add(key);
         turns.set(key,turnController);
         controllers.add(turnController);
@@ -460,11 +467,16 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
           }, Math.min(config.requestTotalTimeoutMs || 90000,90000), {signal:turnController.signal,onExpire:error=>turnController.abort(error)}), { maxQueue: 0 });
         } finally {
           busy.delete(key);
+          busyNotified.delete(key);
           turns.delete(key);
           controllers.delete(turnController);
           if (ownedArtifacts) { for (const file of ownedArtifacts) file.buffer.fill(0); ownedArtifacts.length = 0; activeArtifacts.delete(ownedArtifacts); }
         }
       } catch (err) {
+        if(['NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(err?.code)){
+          failureCooldowns.set(key,{until:now()+15000,notified:false});
+          while(failureCooldowns.size>64)failureCooldowns.delete(failureCooldowns.keys().next().value);
+        }
         if (business && ["RATE_LIMITED", "UPSTREAM_UNAVAILABLE", "TIMEOUT", "NETWORK_ERROR"].includes(err?.code)) business.pause();
         if(requestStarted){try{await business?.saveRequest?.(message,requestPrompt,redact(partialReply),'interrupted');}catch{/* No raw errors or failed persistence claims. */}}
         if (stopped) {if(statusMessageId!==null)await telegram.editMessageText(cid,statusMessageId,'Reply stopped.').catch(()=>{});return;}
@@ -480,7 +492,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
   }
   return { handleUpdate, setBotInfo: info => { currentBotInfo = info; },
     close() {
-      stopped = true; clearInterval(cleanup); cache.clear(); workspaces.clear(); globalRate.clear(); rateLimiter.clear?.();
+      stopped = true; clearInterval(cleanup); cache.clear(); failureCooldowns.clear();busyNotified.clear(); workspaces.clear(); globalRate.clear(); rateLimiter.clear?.();
       for (const c of controllers) c.abort(); controllers.clear();
       for (const list of activeArtifacts) for (const file of list) file.buffer.fill(0);
       activeArtifacts.clear(); virtualCli?.close(); sessions?.clear();

@@ -576,3 +576,15 @@ does not add a weather provider or guarantee an upstream lookup succeeds. When
 it cannot complete, the bot reports that no reading was verified without showing
 provider diagnostic wording. Known unsupported XLSX/unlimited-history capability
 claims are replaced with accurate bounded client capabilities.
+
+After a transient connection/stream-service failure, that chat/user has a
+15-second cooldown. It does not send another AI request during the cooldown and
+shows at most one cooldown notice. Other users and local commands remain
+available. During an active reply, repeated messages receive at most one
+notice directing the user to `/cancel`; they are not queued for later execution.
+Cooldown state is bounded in RAM and clears on restart. Cancellation is not a
+provider failure and does not start a cooldown. Present-temperature questions
+such as “Can you tell temp of Delhi” get the same evidence and safe-retry policy
+as “current temperature”; historical/forecast and conversion questions do not.
+These safeguards reduce request/error loops; they do not restore an unavailable
+API. A successful live response is still required to verify recovery.

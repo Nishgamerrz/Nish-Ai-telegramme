@@ -321,3 +321,27 @@ it('real SSE provider-specific errors cannot bypass weather retry and plain fail
   assert.doesNotMatch(h.edits.at(-1),/Nish AI encountered|upstream|private diagnostics/);
  }finally{h.bot.close();}
 });
+it('service failure cooldown prevents repeated requests, stays scoped, and expires',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');let clock=1000,fail=true;
+ const h=harness(async()=>{if(fail)throw new NishAiError('failure',{code:'STREAM_ERROR'});return {content:'Recovered'};},{},{now:()=>clock});
+ try{
+  await h.update('Can you tell temp of delhi');assert.equal(h.calls.length,2);
+  assert.match(h.edits.at(-1),/No current reading is confirmed/);
+  await h.update('Cc');const count=h.sent.length;await h.update('Cc');await h.update('Ddd');
+  assert.equal(h.calls.length,2);assert.equal(h.sent.length,count);assert.match(h.sent.at(-1),/No new AI request was started/);
+  await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
+  fail=false;await h.update('other user',{from:{id:12}});assert.equal(h.calls.length,3);
+  clock+=15001;await h.update('Hello');assert.equal(h.calls.length,4);assert.match(h.edits.at(-1),/Recovered/);
+ }finally{h.bot.close();}
+});
+it('burst messages during an active reply produce one actionable busy notice and cancel releases the slot',async()=>{
+ let started;const ready=new Promise(r=>{started=r;});
+ const h=harness(async args=>{started();await new Promise(resolve=>{if(args.signal.aborted)resolve();else args.signal.addEventListener('abort',resolve,{once:true});});return {content:'Stopped'};});
+ try{
+  const pending=h.update('long task');await ready;
+  await h.update('Cxd');await h.update('Ddd');await h.update('Ds');await h.update('Sss');
+  assert.equal(h.sent.filter(t=>/reply is still active/.test(t)).length,1);assert.equal(h.calls.length,1);
+  await h.update('/cancel');await pending;
+  await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
+ }finally{h.bot.close();}
+});
