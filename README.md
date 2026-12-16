@@ -410,10 +410,10 @@ Unicode/config reading are documented in [FILE_SUPPORT](docs/FILE_SUPPORT.md).
 
 ### Generated-file branding and layout
 
-Every Telegram Nish API request now reserves prompt space for an explicit generated-file
+Requested file-generation turns reserve prompt space for an explicit generated-file
 rule: no automatic vendor branding/watermarks/credits/default vendor author metadata;
 use a content-appropriate custom layout and honor requested design edits. The rule is
-repeated through tool continuations and survives the 8,000-character message limit.
+repeated through their tool continuations and survives the 8,000-character message limit.
 Standalone known “Created/Generated/Powered/Made/Designed by Nish AI/Nish Productions”
 lines and simple text/SVG/HTML elements are removed from supported newly generated text
 artifacts. Legitimate subject references, uploads and existing saved files are not
@@ -502,3 +502,22 @@ SVG artifact decoding now accepts validated base64 as well as UTF-8, normalizes 
 SVG MIME headers, permits inert CDATA style text and normalizes `&nbsp;` before rendering.
 Scripts, external resources/DTD and unsafe CSS remain blocked. Malformed or unsupported
 SVGs can still fail; no claim of universal rendering or live deployment verification.
+
+
+### Capability questions are normal chat, not document tasks
+
+“Hello what can you do”, “Broo what can you doo” and “Can u run curl cmds” now use a
+fresh inline capability-question context rather than replaying cached document turns
+or injecting saved document history. Durable history/files are not deleted. Basic
+questions no longer receive the client’s file-generation/layout instructions. Generic
+“Can you create PDFs?” is a capability question; “Create a PDF about trees” remains
+an explicit export request.
+
+Returned tool/artifact attempts cannot erase an otherwise useful textual answer.
+The reply guard removes recognized stale PDF-completion sentences, not a whole reply
+merely mentioning PDF capabilities, conversion or branding. A stale SVG-conversion
+error on a general/curl capability question gets a relevant bounded capability answer,
+not the old generic “What would you like to know or change?” replacement. Unrequested
+file bytes remain blocked. Capability questions do not execute client tools just because
+the provider proposes one. Explanations must not claim a command ran or promise native
+XLSX creation, video-frame interpretation or JavaScript/Lua execution this client lacks.

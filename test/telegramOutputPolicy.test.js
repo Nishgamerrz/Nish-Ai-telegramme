@@ -25,3 +25,24 @@ test('colloquial creation and explicit redesign work for every user; old PDF int
  assert.equal(telegramOutputPolicy('Explain how to create a PDF').pdf,false);
  assert.equal(telegramOutputPolicy('No PDF, make it better',{previousPdf:true}).pdf,false);
 });
+
+test('PDF capability descriptions and disclaimers are not document-completion claims',async()=>{
+ const {inlineReplyWithoutPdfClaims,isCapabilitiesRequest}=await import('../src/telegramOutputPolicy.js');
+ const capabilities='I can answer questions, read spreadsheets, and convert SVG to PDF when requested.\nI do not generate PDFs unless asked, and never add text such as "Created by Nish AI".\nPDF files can be created when you ask.';
+ assert.equal(pdfClaim(capabilities),false);assert.equal(inlineReplyWithoutPdfClaims(capabilities,'Hello what can you do'),capabilities);
+ assert.equal(isCapabilitiesRequest('Hello what can you do'),true);assert.equal(isCapabilitiesRequest('Broo what can you doo'),true);
+ assert.equal(isCapabilitiesRequest('What can you do, delete my files'),false);
+ const mixed='I can explain trees and read your supported files.\nYour trees PDF was created.\nI can help you write code.';
+ assert.equal(inlineReplyWithoutPdfClaims(mixed,'Broo what can you doo'),'I can explain trees and read your supported files.\n\nI can help you write code.');
+ const fallback=inlineReplyWithoutPdfClaims('Your trees PDF was created.','Hello what can you do');
+ assert.match(fallback,/I can answer questions/);assert.doesNotMatch(fallback,/What would you like to know or change/);
+ assert.equal(inlineReplyWithoutPdfClaims('','Hello what can you do'),'');
+});
+test('generic file capability questions are not export requests, but specific creation requests still work',async()=>{
+ const {capabilityKind}=await import('../src/telegramOutputPolicy.js');
+ assert.equal(capabilityKind('Can u run curl cmds'),'curl');assert.equal(capabilityKind('Nishgamerrz:\nCan u run curl cmds'),'curl');
+ assert.equal(telegramOutputPolicy('Can you create PDFs?').pdf,false);
+ assert.equal(telegramOutputPolicy('Can you generate images?').files,false);
+ assert.equal(telegramOutputPolicy('Can u create an pdf about trees').pdf,true);
+ assert.equal(telegramOutputPolicy('Create a PDF about trees').pdf,true);
+});
