@@ -28,3 +28,13 @@ test('live no-branding/custom-layout rule survives maximum context and tool cont
  assert.equal(payloads.length,2);
  for(const payload of payloads){const text=payload.messages.at(-1).content;assert.ok(text.length<=8000);assert.ok(text.endsWith(GENERATED_FILE_RULE));assert.match(text,/Make a custom trees PDF/);assert.match(text,/original layout/);assert.match(text,/metadata/);}
 });
+test('base64 SVG vendor footer is stripped before actual raster/PDF rendering while subject text survives',async()=>{
+ const {rasterizeArtifact}=await import('../src/richFiles.js');const {PDFDocument}=await import('pdf-lib');
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160"><rect width="300" height="160" fill="white"/><text x="10" y="40">India guide</text><text x="10" y="130">Powered by Nish Productions</text></svg>';
+ const file=artifactToTelegramBuffer({filename:'guide.svg',encoding:'base64',content:Buffer.from(svg).toString('base64'),mediaType:'image/svg+xml'});
+ try{
+  assert.match(file.buffer.toString(),/India guide/);assert.doesNotMatch(file.buffer.toString(),/Powered by/);
+  const pdf=await rasterizeArtifact(file,{pdf:true});
+  try{const doc=await PDFDocument.load(pdf.buffer,{updateMetadata:false});assert.equal(doc.getPageCount(),1);assert.equal(doc.getCreator(),'');assert.equal(doc.getProducer(),'');}finally{pdf.buffer.fill(0);}
+ }finally{file.buffer.fill(0);}
+});

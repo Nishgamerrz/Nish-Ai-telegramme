@@ -357,3 +357,38 @@ it('unrelated standalone questions do not materialize saved file extractions',as
  const h=harness(async()=>({content:'Answer'}),{}, {business});
  try{await h.update('What is the capital of India?');assert.equal(loads,0);await h.update('Read my uploaded file');assert.equal(loads,1);}finally{h.bot.close();}
 });
+it('file success is invisible until Telegram delivery resolves, and rejected delivery never confirms success',async()=>{
+ for(const succeed of [true,false]){
+  const visible=[];let release,started;
+  const deliveryStarted=new Promise(r=>{started=r;});
+  const delivery=new Promise((resolve,reject)=>{release=()=>succeed?resolve():reject(new Error('delivery failed'));});
+  const telegram={sendMessage:async(id,text)=>{visible.push(text);return{message_id:1};},editMessageText:async(id,mid,text)=>visible.push(text),sendDocument:async()=>{started();await delivery;}};
+  const h=harness(async args=>{
+   await args.onContent('Your PDF is ready. I created and attached your PDF.');
+   await args.onToolStatus({tools:[{name:'create_pdf_file',status:'completed'}]});
+   args.onArtifact({filename:'proof.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 fixture').toString('base64')});
+   return{content:'Your PDF is ready. I created and attached your PDF.'};
+  },{},{telegram});
+  try{
+   const turn=h.update('Create a PDF');await deliveryStarted;
+   assert.ok(visible.every(text=>!/PDF is ready|attached your PDF|create_pdf_file.*completed|Attached:/i.test(text)));
+   assert.ok(visible.some(text=>/Delivery is not confirmed/.test(text)));
+   release();await turn;
+   if(succeed)assert.match(visible.at(-1),/Attached: proof.pdf/);
+   else {assert.ok(visible.some(text=>/No file delivery is confirmed/.test(text)));assert.ok(visible.every(text=>!/PDF is ready|attached your PDF|Attached: proof.pdf/.test(text)));}
+  }finally{release();h.bot.close();}
+ }
+});
+it('exact repeated Delhi failure sequence uses one retry, one cooldown notice, and never queues old text',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let clock=0,fetches=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',fetchImpl:async()=>{fetches++;return new Response('data: {"type":"error","code":"REMOTE_UNKNOWN","message":"hidden"}\n\ndata: {"type":"done"}\n\n',{headers:{'content-type':'text/event-stream'}});}});
+ const h=harness(args=>client.streamChat(args),{}, {now:()=>clock});
+ try{
+  await h.update('Can you tell temp of Delhi');assert.equal(fetches,2);assert.match(h.edits.at(-1),/No current reading is confirmed/);
+  const before=h.sent.length;
+  for(const text of ['Cc','Cc','Cxd','Ddd','Ds','Sss','Sss','Ssszs'])await h.update(text);
+  assert.equal(fetches,2);assert.equal(h.sent.length,before+1);assert.match(h.sent.at(-1),/No new AI request was started/);
+  clock=15001;await h.update('Can you tell temp of Delhi');assert.equal(fetches,4);
+  assert.ok([...h.sent,...h.edits].every(text=>!/REMOTE_UNKNOWN|hidden|temporary upstream|Please wait for your current reply/.test(text)));
+ }finally{h.bot.close();}
+});

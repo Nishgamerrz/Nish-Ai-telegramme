@@ -36,3 +36,26 @@ real data, and during one maximum-size PDF/OCR job. Check platform restart reaso
 and memory graphs rather than assuming SIGTERM means OOM. If native-media peaks
 still exceed the plan, lower upload/concurrency limits or use a larger plan;
 thresholds are not an unlimited-memory guarantee.
+
+## Stream, branding, delivery and outage verification
+
+Existing tests confirmed bounded SSE parsing, transport activity callbacks,
+generated-only credit stripping (not uploaded bytes or opaque binary PDFs),
+byte-hash artifact deduplication and correction of failed final delivery claims.
+New tests exercise delayed comment-only heartbeats past the idle interval,
+base64 SVG footer cleanup into the actual PDF renderer, and the exact repeated
+Delhi/Cc/Cxd/Ddd/Ds/Sss sequence with arbitrary API error codes.
+
+One real delivery-timing bug was found: final success was delayed correctly,
+but streaming previews could already repeat a model's "PDF is ready/attached"
+claim or completed file-tool status before Telegram delivery resolved. File
+requests now show neutral preparation text during streaming, then publish final
+text only after delivery. A deferred sendDocument test covers both success and
+rejection. This avoids claiming delivery from provider text alone.
+
+Remote SSE error-code normalization, one safe pre-output retry and scoped
+15-second cooldown were intact. They are not a provider/API repair. The repeated
+sequence test confirms two API attempts on the first eligible weather question,
+zero new attempts for the burst during cooldown, one cooldown notice, and a new
+bounded attempt pair after expiry. Real live weather still needs provider access
+and verified source evidence on the deployed service.
