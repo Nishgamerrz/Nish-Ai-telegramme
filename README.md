@@ -647,3 +647,26 @@ file spelling is normalized for intent only; the user's source content is not
 rewritten. An explicit recent "give the PDF file" retry retains its page-count
 requirement for up to five minutes; it does not grant execution permission to
 unrelated greetings or a new subject.
+
+### Client-owned file tool handoffs
+
+The Telegram client now handles these explicit API handoffs, in addition to
+receiving ordinary artifact events:
+
+- `create_text_file({filename, content})`: validated inert UTF-8 text/source,
+  including `.md`; no execution or arbitrary filesystem writes.
+- `create_svg_image({filename, svg})`: a safe self-contained SVG artifact, usable
+  as a page of an explicitly requested PDF.
+
+Names, schemas and permissions are checked. Filenames cannot contain paths;
+unknown fields, unsupported binary formats, unsafe SVG and quota overflow fail
+safely. Handoff success means bytes were accepted for validation/rendering, **not**
+that Telegram delivery already happened. No-file and capability turns cannot run
+these tools. The upstream API must actually issue these handoffs or send artifact
+bytes; this does not make a prose-only response into a file.
+
+If a transient narration/continuation failure happens *after* requested file bytes
+arrive, the client can still validate and deliver those bytes. It never retries
+the generation automatically. Page counts, SVG safety, cancellation and actual
+send success remain required; incomplete pages cannot be announced as a complete
+PDF. With no usable bytes, a genuine API outage still cannot be hidden as success.
