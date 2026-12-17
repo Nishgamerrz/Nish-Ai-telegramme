@@ -191,3 +191,15 @@ successful Markdown delivery after provider continuation failure and rejection
 of a one-page candidate for a five-page request. No claim that provider availability
 was restored: absent artifact bytes or provider failure before generation remains
 an external failure requiring API-side investigation.
+
+## Bounded real Office encoders
+
+Added client-owned DOCX/XLSX encoders using fflate for OOXML ZIP packaging. Local
+handoffs enforce strict schemas, path-safe names, 18k-character arguments, 80
+paragraphs or 100x20 literal cells, and explicit non-PDF file permission. Application
+secret redaction precedes binary encoding. Text renamed as DOCX/XLSX remains
+rejected. Binary artifact admission now recognizes only corresponding MIME/base64/
+ZIP signatures, and existing resource-bounded Office readers validate before send.
+Tests roundtrip actual generated documents through those readers and assert XLSX
+formula-looking values remain inline strings. No all-binary-generation claim,
+host execution, macro support or new external provider is introduced.

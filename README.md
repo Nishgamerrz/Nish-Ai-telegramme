@@ -670,3 +670,23 @@ arrive, the client can still validate and deliver those bytes. It never retries
 the generation automatically. Page counts, SVG safety, cancellation and actual
 send success remain required; incomplete pages cannot be announced as a complete
 PDF. With no usable bytes, a genuine API outage still cannot be hidden as success.
+
+### Real bounded DOCX/XLSX generation
+
+Two additional client-owned API handoffs are supported on explicit non-PDF file
+requests:
+
+- `create_docx_file({filename,title?,paragraphs})`: genuine OOXML Word document,
+  up to 80 plain-text paragraphs, with an optional heading.
+- `create_xlsx_file({filename,sheetName?,rows})`: genuine OOXML spreadsheet, one
+  sheet, up to 100 rows and 20 columns. Values are strings, finite numbers or
+  booleans; formula-looking strings remain literal text. No formula execution.
+
+Office arguments are limited to 18,000 serialized characters. Binary output is
+ZIP/OOXML, not UTF-8 with a new extension. Existing bounded Office readers validate
+received DOCX/XLSX before delivery; known filename/MIME and base64/signature checks
+apply. These add DOCX/XLSX support and supersede earlier statements that native
+XLSX generation was unsupported. They are not support for every binary format,
+macros, password-protected files, arbitrary Office layouts or embedded programs.
+The API must issue these documented client handoffs or provide valid artifact
+bytes; a prose claim remains insufficient. No PPTX/ODT/EPUB encoder is added here.

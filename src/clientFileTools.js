@@ -1,9 +1,17 @@
+import {createOfficeArtifact} from './officeArtifacts.js';
 import {artifactToTelegramBuffer,sanitizeWorkspacePath} from './fileTools.js';
 import {validateSvg} from './svgSafety.js';
-export const CLIENT_FILE_TOOLS=['create_text_file','create_svg_image'];
+export const CLIENT_FILE_TOOLS=['create_text_file','create_svg_image','create_docx_file','create_xlsx_file'];
 // Client-owned inert artifact production. Never filesystem writes or program execution.
-export function executeClientFileTool(call,{allowText=false,allowSvg=false,collectArtifact}){
+export function executeClientFileTool(call,{allowText=false,allowSvg=false,collectArtifact,redact=value=>value}){
  try{
+  if(['create_docx_file','create_xlsx_file'].includes(call.name)){
+    if(!allowText)throw new Error();
+    const safeCall={...call,args:JSON.parse(JSON.stringify(call.args,(_key,value)=>typeof value==='string'?redact(value):value))};
+    const artifact=createOfficeArtifact(safeCall);
+    if(collectArtifact(artifact)!==true)throw new Error();
+    return {ok:true,content:JSON.stringify({filename:artifact.filename,state:'office artifact accepted; validation and delivery pending'})};
+  }
   const svg=call.name==='create_svg_image';
   if(!CLIENT_FILE_TOOLS.includes(call.name)||!(svg?allowSvg:allowText))throw new Error();
   const args=call.args;

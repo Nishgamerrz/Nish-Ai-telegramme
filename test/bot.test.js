@@ -306,9 +306,9 @@ it('weather transient failures get one safe retry and a plain truthful error wit
   assert.doesNotMatch(h.edits.at(-1),/upstream|private-debug|SVG|megacity/);
  }finally{h.bot.close();}
 });
-it('unsupported XLSX capability claims are replaced with bounded truthful client capabilities',async()=>{
+it('unlimited history claims are replaced with bounded truthful file/history capabilities',async()=>{
  const h=harness(async()=>({content:'I can create downloadable Office Open XML spreadsheet files (.xlsx). I can recall all past chats.'}));
- try{await h.update('What can u do');assert.match(h.edits.at(-1),/does not generate native XLSX/);assert.match(h.edits.at(-1),/not every past chat/);assert.doesNotMatch(h.edits.at(-1),/I can create downloadable Office/);}finally{h.bot.close();}
+ try{await h.update('What can u do');assert.match(h.edits.at(-1),/bounded DOCX and single-sheet XLSX/);assert.match(h.edits.at(-1),/not every past chat/);assert.doesNotMatch(h.edits.at(-1),/I can create downloadable Office/);}finally{h.bot.close();}
 });
 it('real SSE provider-specific errors cannot bypass weather retry and plain failure handling',async()=>{
  const {createNishAiClient}=await import('../src/nishAiClient.js');let fetches=0;
@@ -599,4 +599,13 @@ it('failed stream with incomplete PDF artifacts still cannot deliver a partial f
  const {NishAiError}=await import('../src/nishAiClient.js');
  const h=harness(async args=>{args.onArtifact({filename:'partial.svg',content:'<svg width="100" height="100"><text x="5" y="50">Only one page</text></svg>',mediaType:'image/svg+xml'});throw new NishAiError('failure',{code:'STREAM_ERROR'});});
  try{await h.update('Create a PDF about trees 5 pages');assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/did not match your requested 5 pages/);}finally{h.bot.close();}
+});
+it('bounded DOCX and XLSX client tools deliver actual validated binary documents',async()=>{
+ for(const [prompt,name,args] of [
+  ['Create a DOCX file about trees','create_docx_file',{filename:'trees.docx',title:'Trees',paragraphs:['Trees have roots, trunks and leaves.']}],
+  ['Create an XLSX spreadsheet of trees','create_xlsx_file',{filename:'trees.xlsx',rows:[['Tree','Count'],['Oak',2]]}],
+ ]){
+  const h=harness(async request=>{const result=await request.executeTool({name,args});assert.equal(result.ok,true);return{content:'Document prepared.'};});
+  try{await h.update(prompt);assert.equal(h.documents.length,1);assert.equal(h.documents[0].bytes.subarray(0,4).toString('hex'),'504b0304');assert.match(h.edits.at(-1),/Attached: trees\.(docx|xlsx)/);}finally{h.bot.close();}
+ }
 });
