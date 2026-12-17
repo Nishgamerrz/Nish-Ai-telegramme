@@ -525,3 +525,15 @@ it('invalid preferred SVG cannot discard an available valid PDF fallback',async(
  }
  bytes.fill(0);
 });
+it('no-file instructions and explanatory custom-extension questions suppress artifact delivery',async()=>{
+ const h=harness(async args=>{
+  assert.equal(args.fileOutputRequested,false);
+  for(const artifact of [{filename:'demo.json',content:'{}'},{filename:'demo.svg',content:'<svg width="30" height="30"/>'},{filename:'demo.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4').toString('base64')}])args.onArtifact(artifact);
+  return{content:'Here is an inline explanation.'};
+ });
+ try{
+  for(const text of ['Explain how to create a JSON file','Bro explain how to create an SVG','Create a JSON example, no files','Create a PDF, inline only']){
+   await h.update(text);assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/inline explanation/);
+  }
+ }finally{h.bot.close();}
+});

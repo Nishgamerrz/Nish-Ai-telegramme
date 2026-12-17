@@ -68,3 +68,11 @@ test('custom extension requests and emphatic PDF requests remain explicit, never
  for(const text of ['Brororo giveeeee pdffffff fileeeeeee','give the PDF file'])assert.equal(telegramOutputPolicy(text).pdf,true,text);
  for(const text of ['Hello pdffffff','Can','Can you create PDFs?'])assert.equal(telegramOutputPolicy(text).pdf,false,text);
 });
+test('inline-only, no-file and explanatory questions never authorize artifacts',()=>{
+ for(const text of ['Explain how to create a JSON file','Bro explain how to create an SVG','Tell me how to make shader.wgsl','Create a JSON example, no files','Create a PDF, inline only','Do not create files, explain SVG','Make a CSV example without attachments','Create an SVG, reply in plain text only']){
+  const p=telegramOutputPolicy(text,{recentPdfDelivered:true});assert.equal(p.pdf,false,text);assert.equal(p.files,false,text);assert.equal(p.saved,false,text);assert.equal(p.offer,false,text);
+ }
+ for(const text of ['Create a text only PDF','Make a JSON file','Create a PDF without pictures','No PDF, create an SVG file']){
+  const p=telegramOutputPolicy(text);assert.ok(p.pdf||p.files,text);
+ }
+});
