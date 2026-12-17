@@ -497,3 +497,31 @@ it('explicit emphatic PDF retry keeps the recent five-page requirement but a new
   await h.update('Create a PDF about dogs');assert.doesNotMatch(h.calls.at(-1).messages.at(-1).content,/exactly 5 pages/);
  }finally{h.bot.close();}
 });
+it('five distinct pages with a reused SVG filename survive intake and identical retransmits do not add pages',async()=>{
+ const {PDFDocument}=await import('pdf-lib');
+ const h=harness(async args=>{
+  for(let i=1;i<=5;i++){
+   const artifact={filename:'page.svg',mediaType:'image/svg+xml',content:`<svg xmlns="http://www.w3.org/2000/svg" width="${100+i}" height="100"><text x="5" y="40">Page ${i}</text></svg>`};
+   args.onArtifact(artifact);args.onArtifact(artifact);
+  }
+  return{content:'Pages prepared.'};
+ });
+ try{
+  await h.update('Create a PDF about trees 5 pages');assert.equal(h.documents.length,1);
+  const pdf=await PDFDocument.load(h.documents[0].bytes);assert.equal(pdf.getPageCount(),5);
+  assert.deepEqual(pdf.getPages().map(p=>p.getWidth()),[101,102,103,104,105]);
+ }finally{h.bot.close();}
+});
+it('invalid preferred SVG cannot discard an available valid PDF fallback',async()=>{
+ const {PDFDocument}=await import('pdf-lib');const pdf=await PDFDocument.create();pdf.addPage();const bytes=Buffer.from(await pdf.save());
+ for(const svgFirst of [true,false]){
+  const h=harness(async args=>{
+   const native={filename:'fallback.pdf',mediaType:'application/pdf',encoding:'base64',content:bytes.toString('base64')};
+   const unsafe={filename:'preferred.svg',mediaType:'image/svg+xml',content:'<svg><image href="https://example.com/private.png"/></svg>'};
+   for(const artifact of svgFirst?[unsafe,native]:[native,unsafe])args.onArtifact(artifact);
+   return{content:'PDF prepared.'};
+  });
+  try{await h.update('Create a PDF about trees');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'fallback.pdf');assert.match(h.edits.at(-1),/Attached: fallback.pdf/);}finally{h.bot.close();}
+ }
+ bytes.fill(0);
+});

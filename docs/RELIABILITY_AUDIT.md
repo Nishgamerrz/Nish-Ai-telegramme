@@ -129,3 +129,17 @@ actually return its claimed JSON artifact and assert the verified attachment is
 what is cached. Intent-only emphatic spelling normalization covers pdffffff,
 fileeeee and giveeeee. A current explicit PDF retry retains the recent requested
 page count, never a delivery claim or permission inferred from old history.
+
+## PDF artifact intake/fallback recheck
+
+Full baseline: 214 passed, zero failures/skips. Found that distinct SVG pages
+sharing a filename were discarded by filename deduplication. Multipage intake
+now retains distinct page bytes even with reused names, and drops identical SVG
+retransmissions. Existing aggregate byte/page limits still apply. Regression
+confirms five ordered pages survive a reused filename plus duplicate events.
+
+Also found that preferring SVG discarded the native PDF before rendering the SVG.
+An unsafe/unrenderable SVG could therefore lose a usable fallback. SVGs are now
+tried first without destroying native candidates; normal delivered-PDF count
+limits prevent duplicate delivery on success. Tests cover both artifact arrival
+orders and preserve existing successful-custom-layout preference tests.

@@ -412,8 +412,11 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 const isPdf=file&&(file.mediaType==='application/pdf'||file.buffer.subarray(0,5).toString()==='%PDF-');
                 if(isPdf&&(!outputPolicy.pdf||pdfCount>=outputPolicy.maximumPdfs)){file.buffer.fill(0);return;}
                 if(isPdf)pdfCount++;
+                const svgPage=file&&outputPolicy.pdf&&outputPolicy.requestedPages>1&&file.mediaType==='image/svg+xml';
+                // Tool calls often reuse page.svg; identify retransmissions by bytes, not names.
+                if(svgPage&&artifacts.some(a=>a.mediaType==='image/svg+xml'&&a.buffer.equals(file.buffer))){file.buffer.fill(0);return;}
                 if (file && file.buffer.length <= 900000 &&artifactBytes+file.buffer.length<=3000000&&
-                    !artifacts.some(a => a.filename === file.filename)){artifacts.push(file);artifactBytes+=file.buffer.length;}
+                    (svgPage||!artifacts.some(a => a.filename === file.filename))){artifacts.push(file);artifactBytes+=file.buffer.length;}
                 else { skippedArtifacts = true; file?.buffer.fill(0); }
               },
             }), { signal:turnController.signal,idleMs:Math.min(config.requestIdleTimeoutMs||45000,45000),totalMs:replyTimeoutMs(config),
@@ -439,9 +442,9 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             }
             // Prefer the AI's custom SVG canvas over a parallel templated PDF export.
             const customSvg=outputPolicy.pdf&&(!outputPolicy.requestedPages||outputPolicy.requestedPages===1)&&outputPolicy.maximumPdfs===1&&artifacts.some(f=>f.mediaType==='image/svg+xml');
+            if(customSvg)artifacts.sort((a,b)=>Number(b.mediaType==='image/svg+xml')-Number(a.mediaType==='image/svg+xml'));
             const deliveredHashes=new Set(),sourceHashes=new Set();let pageCountMismatch=false;let deliveredPdfs=0;const deliveredNames=[];
             for (const file of artifacts) {
-              if(customSvg&&file.mediaType==='application/pdf'){file.buffer.fill(0);continue;}
               try {
                 const sourceHash=createHash('sha256').update(file.buffer).digest('hex');if(sourceHashes.has(sourceHash))continue;
                 if(outputPolicy.pdf&&(file.mediaType==='application/pdf'||file.mediaType==='image/svg+xml')&&deliveredPdfs>=outputPolicy.maximumPdfs)continue;
