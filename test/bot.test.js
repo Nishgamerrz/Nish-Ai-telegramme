@@ -451,3 +451,32 @@ it('one-page output cannot be claimed or delivered as the requested five-page PD
   assert.ok(h.edits.some(t=>/did not match your requested 5 pages/.test(t)));assert.ok(h.edits.every(t=>!/Your 5-page PDF is ready/.test(t)));
  }finally{h.bot.close();bytes.fill(0);}
 });
+it('five real SVG pages become one five-page PDF attachment instead of being dropped at the fourth artifact',async()=>{
+ const {PDFDocument}=await import('pdf-lib');
+ const h=harness(async args=>{
+  for(let i=1;i<=5;i++)args.onArtifact({filename:`trees_page_${i}.svg`,mediaType:'image/svg+xml',content:`<svg xmlns="http://www.w3.org/2000/svg" width="${200+i}" height="300"><rect width="100%" height="100%" fill="white"/><text x="10" y="50" font-family="Noto Sans">Trees page ${i}</text></svg>`});
+  return{content:'Download at sandbox:/invented.pdf. All pages were created.'};
+ });
+ try{
+  await h.update('Can you create an pdf about trees 5 pages');assert.equal(h.documents.length,1);
+  const pdf=await PDFDocument.load(h.documents[0].bytes);assert.equal(pdf.getPageCount(),5);
+  assert.deepEqual(pdf.getPages().map(page=>page.getWidth()),[201,202,203,204,205]);
+  assert.equal(pdf.getCreator(),'');assert.match(h.edits.at(-1),/Combined the SVG pages/);assert.doesNotMatch(h.edits.at(-1),/sandbox:|invented.pdf/);
+ }finally{h.bot.close();}
+});
+it('prose-only and placeholder artifacts never count as delivered PDFs or poison following history',async()=>{
+ for(const placeholder of [false,true]){
+  let turn=0;
+  const h=harness(async args=>{
+   if(++turn>1){assert.doesNotMatch(JSON.stringify(args.messages.slice(0,-1)),/sandbox:|already generated|available as a downloadable artifact/);return{content:'No verified earlier PDF exists.'};}
+   if(placeholder)args.onArtifact({filename:'trees_five_pages.txt',content:'placeholder for a PDF'});
+   return{content:'The 5-page PDF has already generated and is available as a downloadable artifact: sandbox:/trees.pdf'};
+  });
+  try{
+   await h.update('Create a trees PDF 5 pages');assert.equal(h.documents.length,0);
+   assert.ok(h.edits.some(text=>/No PDF was delivered|No file delivery is confirmed/.test(text)));
+   assert.ok(h.edits.every(text=>!/sandbox:|available as a downloadable artifact/.test(text)));
+   await h.update('Explain that');
+  }finally{h.bot.close();}
+ }
+});

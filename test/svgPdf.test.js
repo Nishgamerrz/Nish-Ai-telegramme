@@ -45,3 +45,13 @@ test('bundled fonts render visible text in minimal containers rather than blank 
  // Different letters must not collapse into identical missing-glyph boxes.
  assert.notDeepEqual(await render('iiii'),await render('WWWW'));
 });
+test('bounded page assembler rejects unsafe/incomplete types and respects cancellation',async()=>{
+ const {assembleSvgPdf}=await import('../src/richFiles.js');
+ const good={filename:'page.svg',mediaType:'image/svg+xml',buffer:Buffer.from(svg)};
+ await assert.rejects(()=>assembleSvgPdf([good]),/limit/);
+ await assert.rejects(()=>assembleSvgPdf(Array(13).fill(good)),/limit/);
+ await assert.rejects(()=>assembleSvgPdf([good,{...good,mediaType:'text/plain'}]),/limit/);
+ const abort=new AbortController();abort.abort();
+ await assert.rejects(()=>assembleSvgPdf([good,good],{signal:abort.signal}));
+ await assert.rejects(()=>assembleSvgPdf([good,{...good,buffer:Buffer.from('<svg><image href="file:///etc/passwd"/></svg>')}]),/Unsupported/);
+});
