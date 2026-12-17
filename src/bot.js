@@ -126,6 +126,8 @@ export async function withStreamRecovery(task,{signal,idleMs=45000,totalMs=90000
   }
  },totalMs,{signal});
 }
+// One bounded budget for both the complete Telegram turn and stream recovery.
+export const replyTimeoutMs=config=>Number.isFinite(config?.requestTotalTimeoutMs)&&config.requestTotalTimeoutMs>0?Math.min(config.requestTotalTimeoutMs,300000):180000;
 export const isCurrentWeatherRequest=text=>/\b(?:temp|temperature|weather)\b/i.test(String(text))&&!/\b(?:yesterday|historical|history|last week|last year|tomorrow|forecast|convert|celsius|fahrenheit)\b/i.test(String(text))&&!/\b(?:create|make|send|save|remember|schedule|remind|delete|buy|pay|post|upload|convert)\b/i.test(String(text));
 export const safeRecoveryRequest=text=>/^(?:hi|hello|hey|what can (?:u|you) do|what are your capabilities|help me get started)[.!?\s]*$/i.test(String(text).trim())||isCapabilitiesRequest(text)||isCurrentWeatherRequest(text);
 
@@ -411,7 +413,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                     !artifacts.some(a => a.filename === file.filename)) artifacts.push(file);
                 else { skippedArtifacts = true; file?.buffer.fill(0); }
               },
-            }), { signal:turnController.signal,idleMs:Math.min(config.requestIdleTimeoutMs||45000,45000),totalMs:config.requestTotalTimeoutMs||180000,
+            }), { signal:turnController.signal,idleMs:Math.min(config.requestIdleTimeoutMs||45000,45000),totalMs:replyTimeoutMs(config),
               retrySafe:safeRecoveryRequest(requestPrompt)&&!message.document&&!message.photo&&!message.voice&&!message.audio&&!message.video&&!message.reply_to_message,
               onRetry:async()=>{content='Reconnecting to the AI…';lastEdit=0;await preview();content='';},
             })
@@ -468,7 +470,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             cache.delete(key);
             cache.set(key, { time: Date.now(), messages: history, pdfDelivered:deliveredPdfs>0,deliveredAt:now() });
             while (cache.size > 64) cache.delete(cache.keys().next().value);
-          }, Math.min(config.requestTotalTimeoutMs || 90000,90000), {signal:turnController.signal,onExpire:error=>turnController.abort(error)}), { maxQueue: 0 });
+          }, replyTimeoutMs(config), {signal:turnController.signal,onExpire:error=>turnController.abort(error)}), { maxQueue: 0 });
         } finally {
           busy.delete(key);
           busyNotified.delete(key);

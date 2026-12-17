@@ -50,3 +50,12 @@ test('comment-only live heartbeats keep an idle stream alive without becoming ou
  const result=await withStreamRecovery(async(signal,activity,mark)=>{attempts++;return ai.streamChat({messages:[{role:'user',content:'Hi'}],signal,onActivity:activity,onContent:text=>{mark();visible=text;}});},{idleMs:100,totalMs:2000,retrySafe:true});
  assert.equal(result.content,'Alive');assert.equal(visible,'Alive');assert.equal(attempts,1);
 });
+
+test('Telegram turn and stream share configured bounded total timeout, never a hidden 90-second cap',async()=>{
+ const {replyTimeoutMs}=await import('../src/bot.js');
+ assert.equal(replyTimeoutMs({}),180000);
+ assert.equal(replyTimeoutMs({requestTotalTimeoutMs:240000}),240000);
+ assert.equal(replyTimeoutMs({requestTotalTimeoutMs:900000}),300000);
+ assert.equal(replyTimeoutMs({requestTotalTimeoutMs:0}),180000);
+ assert.equal(replyTimeoutMs({requestTotalTimeoutMs:15}),15);
+});
