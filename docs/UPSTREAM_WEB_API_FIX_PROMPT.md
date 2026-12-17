@@ -212,3 +212,30 @@ video frames or native XLSX artifacts where the client lacks those capabilities.
 multi-turn create-PDF → greeting → capabilities → curl-question → location-question,
 plus cancel/clear, without artifacts or stale continuation/tool execution on the chat
 turns. No raw hidden reasoning or private diagnostics in user responses.
+
+## Outstanding production failures: generation, title updates, devtools uploads
+
+Telegram still receives SSE error events during plain chat/weather. The client
+now normalizes remote error codes and avoids repeating requests during a short
+cooldown, but this does not repair generation. In the API repository, reproduce
+one plain chat request and a live-weather request with redacted mocked/provider
+telemetry. Trace provider routing, credentials presence (never values), response
+status, stream termination and tool continuation. Do not hide failures, fabricate
+weather, or merely change error wording. Do not run every tool: select only tools
+needed for the current authorized task; inspect their real schemas first.
+
+Website: reproduce a response being aborted when automatic chat-title generation
+finishes. Inspect shared AbortControllers, effect cleanup/dependency changes,
+chat-ID replacement, streaming component remounts and state updates. Title
+requests need their own lifecycle; updating a title must not abort or replace an
+active response. Test delayed title completion during an active token stream,
+navigation cancellation and chat isolation.
+
+Devtools: reproduce image-edit uploads with safe fixture filenames (spaces,
+Unicode, no extension, duplicate names). Inspect multipart field names, File vs
+string filename confusion, MIME validation and returned artifact schema. Resolve
+files by authorized upload IDs, not arbitrary host paths or model-invented names.
+Do not claim editing exists where only OCR/image description is supported. Test
+missing/expired/cross-user IDs and ensure clear safe validation errors. No real
+user upload, secret or private prompt should be put in logs. These website/API/
+Devtools changes are NOT implemented in the Telegram repository.
