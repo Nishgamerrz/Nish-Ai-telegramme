@@ -1,3 +1,4 @@
+import {runToolCalls} from './toolScheduler.js';
 import {CLIENT_FILE_TOOLS} from './clientFileTools.js';
 import {GENERATED_FILE_RULE} from './generatedFilePolicy.js';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -534,9 +535,9 @@ export function createNishAiClient({
               { code: "TOOL_LIMIT" }
             );
           }
-          const results = [];
-          for (const call of handoffEvent.calls.slice(0, 20)) {
-            await recordToolEvent(call.id, call.name, "running");
+          const results = await runToolCalls(handoffEvent.calls.slice(0,20),async call => {
+            masterAbort.signal.throwIfAborted();
+            await recordToolEvent(call.id||call.callId, call.name, "running");
             const name = sanitizeToolName(call.name);
             const valid = typeof call.callId === "string" && /^[A-Za-z0-9_-]{1,120}$/.test(call.callId) &&
               call.args && typeof call.args === "object" && !Array.isArray(call.args);
@@ -557,9 +558,9 @@ export function createNishAiClient({
             }
             const res = { id: String(call.callId || "invalid"), name, ok:result.ok === true,
               ...(result.ok ? { content: String(result.content || "Completed").slice(0,7000) } : { error:[...CLIENT_FILE_TOOLS,"run_virtual_cli","run_curl","load_database_file","search_database_files","pin_file","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)?"Unsupported, disabled, blocked or failed tool operation":String(result.error || "Unsupported tool operation").slice(0,500) }) };
-            await recordToolEvent(call.id, call.name, res.ok ? "completed" : "failed");
-            results.push(res);
-          }
+            await recordToolEvent(call.id||call.callId, call.name, res.ok ? "completed" : "failed");
+            return res;
+          },{signal:masterAbort.signal});
           continuation = handoffEvent.continuation;
           clientToolResults = results;
           continue;
