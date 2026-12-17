@@ -588,3 +588,21 @@ such as “Can you tell temp of Delhi” get the same evidence and safe-retry po
 as “current temperature”; historical/forecast and conversion questions do not.
 These safeguards reduce request/error loops; they do not restore an unavailable
 API. A successful live response is still required to verify recovery.
+
+### SVG/PDF fonts in minimal containers
+
+The renderer bundles Noto Sans regular/bold and Noto Sans Devanagari regular
+under the included SIL Open Font License (`assets/fonts/OFL.txt`, upstream
+`notofonts/noto-fonts`). A bundled Fontconfig configuration is selected before
+libvips loads unless the operator explicitly sets `FONTCONFIG_FILE`. Keep the
+`assets/fonts` directory in deployments; custom Fontconfig configurations must
+include equivalent font directories. This avoids relying on an empty container
+system-font installation. It does not cover every Unicode script or emoji.
+Prefer supported fonts and avoid icon-font/emoji-only labels. SVG safety checks
+still prohibit external font downloads and active content.
+
+SVG-to-PDF output preserves a rasterized canvas, not selectable/vector text;
+unsupported glyphs, layout overflow or bad contrast in the AI drawing still need
+regeneration. The bot cannot promise exact fidelity. “Good GUI/layout PDF” should
+redesign the identified document content, not substitute an essay about GUI
+principles. With no identifiable topic/document it should ask for the content.

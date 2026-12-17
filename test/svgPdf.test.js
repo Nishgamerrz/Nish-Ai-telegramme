@@ -32,3 +32,16 @@ test('base64 SVG with inert CDATA styles, gradients and nbsp reaches the real PD
  assert.equal(artifactToTelegramBuffer({filename:'bad.svg',encoding:'base64',content:'!!!!'}),null);
  assert.throws(()=>validateSvg('<svg><style><![CDATA[@import "https://example.com/x";]]></style></svg>'));
 });
+test('bundled fonts render visible text in minimal containers rather than blank output',async()=>{
+ const {default:sharp}=await import('sharp');
+ const {existsSync}=await import('node:fs');
+ assert.ok(existsSync(new URL('../assets/fonts/NotoSans-Regular.ttf',import.meta.url)));
+ const render=async text=>{
+  const file={filename:'readable.svg',mediaType:'image/svg+xml',buffer:Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="500" height="150"><rect width="500" height="150" fill="white"/><text x="15" y="80" fill="black" font-family="Noto Sans" font-size="36">${text}</text></svg>`)};
+  const png=await rasterizeArtifact(file);try{return await sharp(png.buffer).raw().toBuffer();}finally{png.buffer.fill(0);}
+ };
+ const blank=await render(''),letters=await render('Delhi India 123');
+ assert.notDeepEqual(letters,blank);assert.ok(letters.filter(x=>x<128).length>500);
+ // Different letters must not collapse into identical missing-glyph boxes.
+ assert.notDeepEqual(await render('iiii'),await render('WWWW'));
+});

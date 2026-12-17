@@ -1,3 +1,6 @@
+import {fileURLToPath} from 'node:url';
+// Minimal containers may have no system fonts: configure bundled OFL fonts before loading libvips.
+process.env.FONTCONFIG_FILE ||= fileURLToPath(new URL('../assets/fonts/fonts.conf',import.meta.url));
 import {validateSvg} from './svgSafety.js';
 import {withMediaBudget} from './mediaBudget.js';
 import { Worker } from 'node:worker_threads';
