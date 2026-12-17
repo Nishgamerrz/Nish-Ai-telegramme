@@ -40,3 +40,13 @@ test('read-only current weather may retry a transient network failure once, neve
  calls=0;
  await assert.rejects(()=>withStreamRecovery(async(s,a,mark)=>{calls++;mark();throw new NishAiError('failed',{code:'NETWORK_ERROR'});},{retrySafe:true}));assert.equal(calls,1);
 });
+
+test('comment-only live heartbeats keep an idle stream alive without becoming output',async()=>{
+ let attempts=0,visible='';
+ const ai=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',idleTimeoutMs:1000,fetchImpl:async()=>new Response(new ReadableStream({async start(controller){
+  for(let i=0;i<4;i++){await delay(30);controller.enqueue(new TextEncoder().encode(': heartbeat\n\n'));}
+  controller.enqueue(new TextEncoder().encode('data: {"type":"content","delta":"Alive"}\n\ndata: {"type":"done"}\n\n'));controller.close();
+ }}),{headers:{'content-type':'text/event-stream'}})});
+ const result=await withStreamRecovery(async(signal,activity,mark)=>{attempts++;return ai.streamChat({messages:[{role:'user',content:'Hi'}],signal,onActivity:activity,onContent:text=>{mark();visible=text;}});},{idleMs:100,totalMs:2000,retrySafe:true});
+ assert.equal(result.content,'Alive');assert.equal(visible,'Alive');assert.equal(attempts,1);
+});

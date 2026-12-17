@@ -352,7 +352,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               if (Date.now() - lastEdit < config.streamEditIntervalMs) return;
               lastEdit = Date.now();
               previewPending=true;
-              previewWork=telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, lines,{elapsedSeconds:(Date.now()-thoughtStarted)/1000}),{}, {signal:turnController.signal}).catch(() => {}).finally(()=>{previewPending=false;});
+              previewWork=telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, (outputPolicy.pdf||outputPolicy.files)?[]:lines,{elapsedSeconds:(Date.now()-thoughtStarted)/1000}),{}, {signal:turnController.signal}).catch(() => {}).finally(()=>{previewPending=false;});
             };
             const thinkingPulse=setInterval(()=>{void preview();},Math.max(1000,config.streamEditIntervalMs||1200));
             const sentSavedFiles=new Map();let savedFileSends=0;
@@ -391,7 +391,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const result = await withStreamRecovery((signal,activity,markOutput) => aiClient.streamChat({ messages, signal,onActivity:activity,fileOutputRequested:outputPolicy.pdf||outputPolicy.files,
               workspaceFiles: includeFiles?boundWorkspaceFiles(workspaces.files(key)):[],
               executeTool: call => {if(signal.aborted)return {ok:false,error:'Reply stopped'};markOutput();if(!outputPolicy.pdf&&(pdfTool(call.name)||/^(?:convert_)?svg_to_pdf$/i.test(call.name)))return {ok:false,error:'No PDF conversion was requested in the current message.'};if(capabilityQuestion)return {ok:false,error:'Answer this capability question inline; no action or file conversion was requested.'};return call.name==='pin_file'?pinFile(call.args):call.name==='search_database_files'&&business?.searchDatabaseFiles?searchDatabaseFiles(call.args):call.name==='load_database_file'&&business?.loadDatabaseFile?loadDatabaseFile(call.args):call.name==='send_saved_file'&&business?.sendSavedFile?deliverSavedFile(call):call.name==='recall_chat_memory'&&business?.recall?Promise.resolve().then(()=>({ok:true,content:business.recall(message,call.args)})).catch(()=>({ok:false,error:'Memory recall unavailable or invalid query'})):virtualCli && session ? virtualCli.execute(session,call) : { ok:false, error:"CLI disabled or unauthorized; uploaded text is included in workspaceFiles context." };},
-              onContent: async value => { if (replyClosed||signal.aborted) return;activity();if(String(value||'').trim())markOutput();content = outputPolicy.pdf?redact(value):inlineReplyWithoutPdfClaims(redact(value),requestPrompt); partialReply=content; await preview(); },
+              onContent: async value => { if (replyClosed||signal.aborted) return;activity();if(String(value||'').trim())markOutput();content = (outputPolicy.pdf||outputPolicy.files)?'Preparing the requested file. Delivery is not confirmed yet.':inlineReplyWithoutPdfClaims(redact(value),requestPrompt); partialReply=content; await preview(); },
               onToolStatus: async event => { if (replyClosed||signal.aborted) return; activity();if(event.tools?.length)markOutput(); lines = (event.tools || []).filter(t=>outputPolicy.pdf||!pdfTool(t.name)).slice(-8).map(t => formatToolStatusLine(redact(t.name), t.status)); await preview(); },
               onArtifact: artifact => {
                 if(replyClosed||signal.aborted)return;activity();markOutput();
