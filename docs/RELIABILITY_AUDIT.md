@@ -116,3 +116,16 @@ model sandbox/success prose is not echoed as delivery confirmation, and cached
 history records the verified final reply rather than the unverified model text.
 The client still cannot produce meaningful SVG page content from prose claims
 alone; upstream must send actual artifact bytes.
+
+## Custom extensions and emphatic file retries
+
+The generated-text extension allowlist rejected legitimate text formats such as
+WGSL/Nix/GDScript. Custom safe extension names now work for validated UTF-8 text,
+including base64 transport; known binary extensions, invalid UTF-8 and control/
+binary signatures remain rejected. There is no universal binary encoder. Explicit
+custom filename requests now enter the file-output path. Prose-only file replies
+are incomplete, including for non-PDF files. Tests updated a history fixture to
+actually return its claimed JSON artifact and assert the verified attachment is
+what is cached. Intent-only emphatic spelling normalization covers pdffffff,
+fileeeee and giveeeee. A current explicit PDF retry retains the recent requested
+page count, never a delivery claim or permission inferred from old history.

@@ -633,3 +633,17 @@ about SVG pages is not an artifact; no code can assemble pages the API did not
 actually return. PDF requests never deliver placeholder text as the PDF. Final
 PDF confirmations come from successful delivery, not model-provided sandbox
 links. No file-generation capability is implied for unsupported binary formats.
+
+### Custom file extensions
+
+Generated UTF-8 text/source files may use custom extensions (for example `.wgsl`,
+`.nix`, `.scad`, `.gd` or `.customtype`), including validated base64-encoded UTF-8
+from the API. They remain inert text downloads; the server never executes them.
+Unsafe control/binary data and known binary-format extensions still need actual
+supported encoders and cannot be satisfied by renaming text. This is not support
+for generating every binary format. File requests without supported artifact bytes
+remain incomplete rather than echoing fake sandbox download links. Emphatic PDF/
+file spelling is normalized for intent only; the user's source content is not
+rewritten. An explicit recent "give the PDF file" retry retains its page-count
+requirement for up to five minutes; it does not grant execution permission to
+unrelated greetings or a new subject.

@@ -63,3 +63,8 @@ test('page count belongs to one requested PDF, not a request for many separate P
  assert.equal(telegramOutputPolicy('Read a 5-page PDF').requestedPages,null);
  assert.equal(telegramOutputPolicy('Hi 5 pages').pdf,false);
 });
+test('custom extension requests and emphatic PDF requests remain explicit, never capability greetings',()=>{
+ for(const text of ['Create shader.wgsl','Make a .customtype file'])assert.equal(telegramOutputPolicy(text).files,true,text);
+ for(const text of ['Brororo giveeeee pdffffff fileeeeeee','give the PDF file'])assert.equal(telegramOutputPolicy(text).pdf,true,text);
+ for(const text of ['Hello pdffffff','Can','Can you create PDFs?'])assert.equal(telegramOutputPolicy(text).pdf,false,text);
+});

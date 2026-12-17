@@ -1,12 +1,12 @@
 // Current request plus optional app-verified immediate delivery, never saved/model-claimed history.
 export function telegramOutputPolicy(request,{recentPdfDelivered=false}={}){
- const text=String(request||'').trim();
+ const text=String(request||'').trim().replace(/\bpdff+\b/gi,'pdf').replace(/\bpagess+\b/gi,'pages').replace(/\bfilee+\b/gi,'file').replace(/\bgivee+\b/gi,'give');
  const noPdf=/\b(?:no\s+pdfs?|not\s+(?:an?\s+)?pdfs?|without\s+(?:a\s+)?pdfs?|(?:do\s+not|don't|dont|never)\s+(?:create|make|generate|send|attach|export)(?:\s+\w+){0,4}\s+pdfs?)\b/i.test(text);
  const instructional=/^(?:please\s+)?(?:how|why|what|explain|read|summarize|summarise|analyse|analyze)\b/i.test(text);
  const explicit=/\bpdfs?\b/i.test(text)&&!instructional&&(
   /\b(?:create|make|generate|prepare|write|export|convert|save|give me|design|build|improve|redesign|restyle|update|edit|enhance|revise|polish)\b[\s\S]{0,400}\bpdfs?\b/i.test(text)||
   /\bpdfs?\b[\s\S]{0,120}\b(?:improve|redesign|restyle|update|edit|enhance|revise|polish|cooler|better)\b/i.test(text)||
-  /\b(?:want|need)\s+(?:an?\s+)?pdfs?\b/i.test(text)||
+  /\b(?:want|need)\s+(?:an?\s+)?pdfs?\b/i.test(text)||/\bgive\s+(?:(?:me|the|a|an)\s+){0,2}pdfs?\b/i.test(text)||
   /^(?:an?\s+)?pdf(?:\s+please)?[.!]?$/i.test(text)||/\bpdf\s+(?:banao|bana do)\b/i.test(text));
  // Only application-verified immediate delivery can authorize a referential layout edit.
  const editFollowup=recentPdfDelivered&&!instructional&&/^(?:(?:please|bro+[ro]*)[,!\s]+)*(?:(?:make|improve|redesign|restyle|update|edit|enhance|revise|polish)\s+(?:it|that|this|the layout|its layout)\b|(?:improve|redesign|restyle|polish)\s+(?:the\s+)?(?:layout|design)\b)/i.test(text)&&!/\b(?:explain|how|why|instead|text only|inline|no files?)\b/i.test(text);
@@ -14,7 +14,7 @@ export function telegramOutputPolicy(request,{recentPdfDelivered=false}={}){
  const pdf=!noPdf&&!isCapabilitiesRequest(text)&&(explicit||designEdit);
  const multiple=pdf&&/\b(?:multiple|several|separate|two|three|four|[2-4])\s+(?:\w+\s+){0,3}(?:pdfs|documents|files)\b/i.test(text);
  const saved=!noPdf&&/\b(?:send|return|download|attach|open|show|give)\b[\s\S]{0,120}\b(?:file|files|document|documents|pdf|report|it|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
- const files=!isCapabilitiesRequest(text)&&/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b/i.test(text);
+ const files=!isCapabilitiesRequest(text)&&/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}(?:\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b|\.[a-z][a-z0-9_-]{0,31}\b)/i.test(text);
  const offer=saved||files||/\b(?:pin|find|locate|select)\b[\s\S]{0,120}\b(?:file|files|document|pdf|report|sheet|spreadsheet|workbook|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
  const pageMatch=text.match(/\b(\d{1,2})[ -]*pages?\b/i);
  const requestedPages=pdf&&pageMatch&&Number(pageMatch[1])>=1&&Number(pageMatch[1])<=40?Number(pageMatch[1]):null;
