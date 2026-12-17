@@ -620,3 +620,16 @@ OAuth/service tokens, not only the original four provider-token variables.
 Password changes invalidate saved login sessions; unlock again with the new
 chat-only password. Keep the owner password independent too; owner access remains
 disabled for weak/non-distinct owner configuration without blocking normal chat.
+
+### Multipage SVG assembly and verified PDF delivery
+
+For an explicit numeric 2–12-page PDF request, the client can now assemble that
+many actual SVG artifacts into one PDF, in artifact arrival order. Pages render
+sequentially with existing font/safety/media-budget checks. The total accepted
+artifact data is capped at 3 MB and the assembled PDF at 900 KB. Missing pages,
+unsafe SVG, cancellation or oversized output cannot be announced as completed.
+More than 12 pages still requires a genuine returned multipage PDF. Model prose
+about SVG pages is not an artifact; no code can assemble pages the API did not
+actually return. PDF requests never deliver placeholder text as the PDF. Final
+PDF confirmations come from successful delivery, not model-provided sandbox
+links. No file-generation capability is implied for unsupported binary formats.

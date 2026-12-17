@@ -98,3 +98,21 @@ a real five-page fixture and reject a real one-page substitute. SVG conversion
 remains single-canvas/single-page; this change does not add a multipage layout
 engine or guarantee the upstream generator is available. Page-count inspection
 does not establish content accuracy, typography quality or complete coverage.
+
+## Five separate SVG artifacts follow-up
+
+Found two concrete remaining defects: artifact retention stopped at four, and
+there was no local multi-SVG assembler. Explicit numeric 2–12-page requests now
+retain the bounded complete set and assemble real pages sequentially in arrival
+order into one PDF. Full tests verify five real SVG artifacts produce one PDF
+with five ordered, distinct page dimensions. Aggregate artifact/output byte and
+page bounds, safe SVG validation and cancellation still apply. This supersedes
+the earlier single-canvas-only local conversion limitation for complete page sets.
+
+Also found that prose-only PDF replies could be considered completed if they did
+not match the narrow completion regex. All explicit PDF requests without actual
+PDF delivery now remain incomplete. Placeholder non-PDF artifacts are rejected,
+model sandbox/success prose is not echoed as delivery confirmation, and cached
+history records the verified final reply rather than the unverified model text.
+The client still cannot produce meaningful SVG page content from prose claims
+alone; upstream must send actual artifact bytes.
