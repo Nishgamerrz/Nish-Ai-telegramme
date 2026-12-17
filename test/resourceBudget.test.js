@@ -9,7 +9,7 @@ function fixture(){
 }
 test('automatic cgroup memory threshold rejects pressure and recovers without discarding state',()=>{
  const f=fixture();assert.equal(f.budget.check().allowed,true);
- f.set(86,1000,0);assert.deepEqual(f.budget.check(),{allowed:false,reason:'memory'});
+ f.set(71,1000,0);assert.deepEqual(f.budget.check(),{allowed:false,reason:'memory'});
  f.set(40,2000,0);assert.equal(f.budget.check().allowed,true);
 });
 test('CPU admission respects fractional container quota and samples bounded windows',()=>{
@@ -22,4 +22,13 @@ test('fallback works without cgroup files and invalid configured thresholds are 
  const b=createResourceBudget({env:{},readValue:()=>'',constrainedMemory:()=>100,memoryUsage:()=>90,cpuUsage:()=>({user:0,system:0})});
  assert.equal(b.check().reason,'memory');
  assert.throws(()=>createResourceBudget({env:{RESOURCE_MEMORY_PERCENT:'100'}}),/between/);
+});
+
+test('256 MiB hosts reserve 30 percent by default; larger hosts and explicit overrides retain their policy',()=>{
+ const make=(limit,used,env={})=>createResourceBudget({env,constrainedMemory:()=>limit,memoryUsage:()=>used,readValue:()=>'',cpuUsage:()=>({user:0,system:0})});
+ const MiB=1024*1024;
+ assert.equal(make(256*MiB,180*MiB).check().allowed,false);
+ assert.equal(make(256*MiB,170*MiB).check().allowed,true);
+ assert.equal(make(512*MiB,400*MiB).check().allowed,true);
+ assert.equal(make(256*MiB,180*MiB,{RESOURCE_MEMORY_PERCENT:'85'}).check().allowed,true);
 });

@@ -543,7 +543,8 @@ New AI requests and heavy parser/raster jobs check available container limits.
 On cgroup v2, admission uses whole-container memory usage and CPU-time deltas
 (including worker processes), normalized to the CPU quota, including fractional
 CPUs. Otherwise it falls back to process RSS/constrained memory and process CPU.
-`RESOURCE_MEMORY_PERCENT=85` and `RESOURCE_CPU_PERCENT=95` set the admission
+Automatic memory defaults are 70% on detected <=256 MiB hosts and 85% otherwise.
+`RESOURCE_MEMORY_PERCENT` overrides that default; `RESOURCE_CPU_PERCENT=95` sets CPU admission. These set the admission
 thresholds (50–99). Checks happen on work admission, not in a busy polling loop.
 Pressure defers new work with a retry message; it does not delete saved memory,
 kill active requests, resize Suga resources, or guarantee against a sudden OOM.
