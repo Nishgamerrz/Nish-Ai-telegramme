@@ -155,3 +155,19 @@ explicit JSON/SVG/PDF requests and distinguish a text-only PDF from an inline-on
 answer. Integration tests inject unsolicited PDF/SVG/JSON events and confirm no
 files are delivered on these explanatory/no-file turns. This is bounded intent
 recognition, not a guarantee of understanding every possible phrasing.
+
+## Saved PDF retrieval receipt follow-up
+
+Found a false-negative delivery path: successful send_saved_file tool calls were
+not included in final PDF delivery accounting, so a user could receive the saved
+file and still see "No PDF was delivered". Application-owned post-send receipts
+now count; failed sends never do. Explicit page requirements are checked before
+sending a saved PDF, and the turn cancellation signal reaches the send.
+
+Bare scoped requests such as "Broo can u give pdf fi/file" now bypass generation:
+one saved PDF is delivered directly, multiple PDFs produce authorized selection
+buttons, and no saved PDF produces a topic/source clarification. Topic-bearing
+requests still use creation; no cross-user file is substituted. Tests cover zero,
+one, multiple, another user, page mismatch, successful receipts and failed send.
+Full suite after this group: 222 pass, zero failures/skips. This does not create
+an artifact from a provider's prose or repair an unavailable generation service.

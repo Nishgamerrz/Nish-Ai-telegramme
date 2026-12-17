@@ -537,3 +537,16 @@ it('no-file instructions and explanatory custom-extension questions suppress art
   }
  }finally{h.bot.close();}
 });
+it('successful saved-PDF tool delivery counts as delivery even when no new artifact is generated',async()=>{
+ let sends=0;
+ const business={handle:async()=>false,context:()=>'',saveRequest:async()=>{},saveTurn:async()=>{},savedFiles:{load:()=>[],list:()=>[]},sendSavedFile:async(message,args,options)=>{
+  assert.equal(options.expectedPages,5);sends++;return{ok:true,content:'Sent trees.pdf',delivery:{filename:'trees.pdf',mediaType:'application/pdf',pageCount:5}};
+ }};
+ const h=harness(async args=>{const sent=await args.executeTool({name:'send_saved_file',args:{filename:'trees.pdf'}});assert.equal(sent.ok,true);return{content:'Sent the saved PDF.'};},{},{business});
+ try{await h.update('Give me a PDF 5 pages');assert.equal(sends,1);assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/Attached: trees.pdf/);assert.doesNotMatch(h.edits.at(-1),/No PDF was delivered/);}finally{h.bot.close();}
+});
+it('failed saved-PDF tool delivery never produces a delivery confirmation',async()=>{
+ const business={handle:async()=>false,context:()=>'',saveRequest:async()=>{},saveTurn:async()=>{},savedFiles:{load:()=>[],list:()=>[]},sendSavedFile:async()=>{throw new Error('fixture failure');}};
+ const h=harness(async args=>{const result=await args.executeTool({name:'send_saved_file',args:{filename:'trees.pdf'}});assert.equal(result.ok,false);return{content:'Your PDF was delivered.'};},{},{business});
+ try{await h.update('Give me a PDF file');assert.match(h.edits.at(-1),/No PDF was delivered/);assert.doesNotMatch(h.edits.at(-1),/Attached:|Your PDF was delivered/);}finally{h.bot.close();}
+});

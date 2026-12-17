@@ -177,7 +177,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       }
     }catch(error){if(!closed){pause();await storageAlert(error);}}finally{try{await flush();}catch{/* Storage warnings are reported without raw diagnostics. */}clearTimeout(deadline);busy=false;controller=null;}
   }
-  async function sendSavedFile(message,args){
+  async function sendSavedFile(message,args,{expectedPages,signal}={}){
     if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['id','filename'].includes(k))||Boolean(args.id)===Boolean(args.filename))throw new Error('Specify one saved file');
     let id=args.id;
     if(args.filename){
@@ -186,7 +186,20 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       if(matches.length!==1)throw new Error('File missing or filename ambiguous');id=matches[0].id;
     }
     const file=savedFiles.get(message,id);
-    try{await telegram.sendDocument(message.chat.id,file.filename,file.buffer,'',{mediaType:'application/octet-stream'});return {ok:true,content:`Sent saved file: ${file.filename}`};}
+    try{
+      const isPdf=/\.pdf$/i.test(file.filename)&&file.buffer.subarray(0,5).toString()==='%PDF-';
+      let pageCount=null;
+      if(expectedPages){
+        if(!isPdf)throw new Error('Expected a PDF');
+        const {PDFDocument}=await import('pdf-lib');
+        pageCount=(await PDFDocument.load(file.buffer,{updateMetadata:false})).getPageCount();
+        if(pageCount!==expectedPages)throw new Error('Saved PDF page count mismatch');
+      }
+      signal?.throwIfAborted();
+      const mediaType=isPdf?'application/pdf':'application/octet-stream';
+      await telegram.sendDocument(message.chat.id,file.filename,file.buffer,'',{mediaType,signal});
+      return {ok:true,content:`Sent saved file: ${file.filename}`,delivery:{filename:file.filename,mediaType,pageCount}};
+    }
     finally{file.buffer.fill(0);}
   }
   return {
@@ -275,6 +288,15 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
         const style=String(text).match(/^(?:please )?(?:respond|speak|talk|reply) (.{1,240})$/i);
         if(name||style){db.prepare('INSERT OR REPLACE INTO user_preferences VALUES(?,?,?)').run(scope,name?'name':'style',redact((name||style)[1]));await flush();}
         if(/^(?:show|list)(?: my| saved)* files[.!]?$/i.test(text.trim())){const files=savedFiles.list(message);await send(files.map(f=>`${f.id} — ${f.filename}`).join('\n')||'No saved files.',files.length?{reply_markup:fileButtons(files)}:{});return true;}
+        // A bare request for the PDF is retrieval, not an invitation for phantom regeneration.
+        const genericPdf=/^(?:(?:bro+[ro]*|please)[,!\s]+)*(?:(?:can|could)\s+(?:u|you)\s+)?(?:give+|send|return|download)(?:\s+me)?\s+(?:(?:the|a)\s+)?pdf+(?:\s+(?:file+|fi))?[.!?\s]*$/i.test(String(text).trim());
+        if(genericPdf){
+          const matches=savedFiles.list(message).filter(file=>/\.pdf$/i.test(file.filename));
+          if(matches.length===1)await sendSavedFile(message,{id:matches[0].id});
+          else if(matches.length>1)await send('Which saved PDF would you like?',{reply_markup:fileButtons(matches)});
+          else await send('No saved PDF is available in this chat. Tell me the topic and page count to create one, or upload the document you want converted.');
+          return true;
+        }
         const namedFile=String(text).trim().match(/^(?:please )?(?:send|show)(?: me)? (?:the |saved )?(?:file )?["`*]*([^\n]+?)["`*]*[.!]?$/i);
         if(namedFile){
           const filename=namedFile[1].trim();

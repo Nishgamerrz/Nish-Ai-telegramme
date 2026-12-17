@@ -363,14 +363,22 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               previewWork=telegram.editMessageText(cid, status.message_id, renderStreamingPreview(content, (outputPolicy.pdf||outputPolicy.files)?[]:lines,{elapsedSeconds:(Date.now()-thoughtStarted)/1000}),{}, {signal:turnController.signal}).catch(() => {}).finally(()=>{previewPending=false;});
             };
             const thinkingPulse=setInterval(()=>{void preview();},Math.max(1000,config.streamEditIntervalMs||1200));
-            const sentSavedFiles=new Map();let savedFileSends=0;
+            const sentSavedFiles=new Map();let savedFileSends=0;const savedDeliveryNames=[];let savedPdfDeliveries=0;
             const deliverSavedFile=call=>{
               if(!outputPolicy.saved)return Promise.resolve({ok:false,error:'Current user request does not authorize delivering saved files. Reply inline.'});
               const args=call.args||{},key=JSON.stringify(args);
               if(sentSavedFiles.has(key))return sentSavedFiles.get(key);
               if(savedFileSends>=4)return Promise.resolve({ok:false,error:'File delivery limit reached for this turn'});
               savedFileSends++;
-              const task=Promise.resolve().then(()=>business.sendSavedFile(message,args)).catch(()=>({ok:false,error:'Saved file unavailable, ambiguous or not authorized; no file delivery confirmed'}));
+              const task=Promise.resolve().then(async()=>{
+                const result=await business.sendSavedFile(message,args,{expectedPages:outputPolicy.requestedPages,signal:turnController.signal});
+                // Only application-owned post-send receipts, not model prose, count as delivery.
+                if(result?.ok&&result.delivery?.filename){
+                  savedDeliveryNames.push(result.delivery.filename);
+                  if(result.delivery.mediaType==='application/pdf')savedPdfDeliveries++;
+                }
+                return result;
+              }).catch(()=>({ok:false,error:'Saved file unavailable, ambiguous or not authorized; no file delivery confirmed'}));
               sentSavedFiles.set(key,task);return task;
             };
             const pinnedFiles=new Map();
@@ -443,7 +451,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             // Prefer the AI's custom SVG canvas over a parallel templated PDF export.
             const customSvg=outputPolicy.pdf&&(!outputPolicy.requestedPages||outputPolicy.requestedPages===1)&&outputPolicy.maximumPdfs===1&&artifacts.some(f=>f.mediaType==='image/svg+xml');
             if(customSvg)artifacts.sort((a,b)=>Number(b.mediaType==='image/svg+xml')-Number(a.mediaType==='image/svg+xml'));
-            const deliveredHashes=new Set(),sourceHashes=new Set();let pageCountMismatch=false;let deliveredPdfs=0;const deliveredNames=[];
+            const deliveredHashes=new Set(),sourceHashes=new Set();let pageCountMismatch=false;let deliveredPdfs=savedPdfDeliveries;const deliveredNames=[...savedDeliveryNames];
             for (const file of artifacts) {
               try {
                 const sourceHash=createHash('sha256').update(file.buffer).digest('hex');if(sourceHashes.has(sourceHash))continue;
