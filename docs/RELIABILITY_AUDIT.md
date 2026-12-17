@@ -59,3 +59,16 @@ sequence test confirms two API attempts on the first eligible weather question,
 zero new attempts for the burst during cooldown, one cooldown notice, and a new
 bounded attempt pair after expiry. Real live weather still needs provider access
 and verified source evidence on the deployed service.
+
+## Current PDF intent
+
+A real false negative existed: every "make it better" follow-up was rejected,
+even immediately after a successful PDF delivery. The current requirement now
+allows narrow referential design edits when the application confirmed the last
+turn delivered a PDF, within five minutes. An intervening ordinary turn consumes
+eligibility even if it fails; failed delivery and older saved history never
+authorize it. Explicit inline/no-file/no-PDF requests override the follow-up.
+Tests cover immediate edit success, expiration, intervening question/greeting,
+failed delivery and explicit fresh creation. A missing stale-claim form,
+"Just created old.pdf", is now removed on non-PDF turns. Existing generated-file
+branding rules are unchanged; no unconditional file prompt was reintroduced.

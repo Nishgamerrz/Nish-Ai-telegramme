@@ -46,3 +46,13 @@ test('generic file capability questions are not export requests, but specific cr
  assert.equal(telegramOutputPolicy('Can u create an pdf about trees').pdf,true);
  assert.equal(telegramOutputPolicy('Create a PDF about trees').pdf,true);
 });
+test('layout follow-ups require verified recent delivery, never mere saved PDF history',()=>{
+ for(const text of ['make it better','Please redesign the layout','Improve its layout','Make that more readable']){
+  assert.equal(telegramOutputPolicy(text,{recentPdfDelivered:true}).pdf,true,text);
+  assert.equal(telegramOutputPolicy(text).pdf,false,text);
+ }
+ for(const text of ['Hi','Hello','Can','What is a PDF?','What is the temperature?','Explain how to improve it','No PDF, make it better','Make it better inline','Make it better, no files','Make it rain']){
+  assert.equal(telegramOutputPolicy(text,{recentPdfDelivered:true}).pdf,false,text);
+ }
+ assert.equal(pdfClaim('Just created old.pdf.'),true);
+});
