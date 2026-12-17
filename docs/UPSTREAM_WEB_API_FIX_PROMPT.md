@@ -249,3 +249,14 @@ when there has been no intervening ordinary turn. Model claims, saved history,
 failed delivery and expired state never establish this permission. Explicit
 negation/inline requests still win. Do not infer permission from arbitrary
 provider history or apply this rule globally to greetings/unrelated questions.
+
+### Telegram client-owned artifact handoffs now supported
+
+Telegram now accepts exact client handoffs create_text_file({filename,content})
+and create_svg_image({filename,svg}) on explicit file-generation requests. These
+produce actual inert artifacts via strict validation; tool acknowledgement is
+not Telegram delivery confirmation. For 2–12 explicit PDF pages, supply one safe
+SVG artifact/handoff per page in order. Ordinary artifact events remain supported.
+If your tools are server-owned, send actual bytes; do not replace their output
+with narration or URLs the Telegram client cannot resolve. This support does not
+fix the server's provider routing, availability or schema bugs.

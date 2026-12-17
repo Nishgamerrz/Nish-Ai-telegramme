@@ -171,3 +171,23 @@ requests still use creation; no cross-user file is substituted. Tests cover zero
 one, multiple, another user, page mismatch, successful receipts and failed send.
 Full suite after this group: 222 pass, zero failures/skips. This does not create
 an artifact from a provider's prose or repair an unavailable generation service.
+
+## Client-owned generation handoff and narration failure follow-up
+
+Found another concrete handoff defect: create_text_file/create_svg_image were not
+in the delegated client-tool dispatch set, so such calls fell into an unavailable
+browser-tool fallback. They now route through strict client-owned inert artifact
+handlers with explicit current-request permission, safe filename/schema/content
+validation and existing per-turn quota collection. They never write host paths
+or execute generated content. Their result says rendering/delivery remains
+pending. Tests exercise actual mocked SSE handoff/continuation through client,
+bot, Markdown attachment and five-SVG-to-five-page PDF delivery.
+
+A related loss path discarded valid artifacts if a later narration continuation
+failed. Eligible transient stream failures now retain already-received requested
+bytes for normal validation/delivery, without repeating generation. Cancellation
+still prevents sends; incomplete PDF sets fail page-count validation. Tests cover
+successful Markdown delivery after provider continuation failure and rejection
+of a one-page candidate for a five-page request. No claim that provider availability
+was restored: absent artifact bytes or provider failure before generation remains
+an external failure requiring API-side investigation.

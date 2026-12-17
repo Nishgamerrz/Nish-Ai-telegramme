@@ -550,3 +550,53 @@ it('failed saved-PDF tool delivery never produces a delivery confirmation',async
  const h=harness(async args=>{const result=await args.executeTool({name:'send_saved_file',args:{filename:'trees.pdf'}});assert.equal(result.ok,false);return{content:'Your PDF was delivered.'};},{},{business});
  try{await h.update('Give me a PDF file');assert.match(h.edits.at(-1),/No PDF was delivered/);assert.doesNotMatch(h.edits.at(-1),/Attached:|Your PDF was delivered/);}finally{h.bot.close();}
 });
+it('actual client SSE create_text_file handoff delivers Markdown bytes instead of falling into browser-tool failure',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let rounds=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',fetchImpl:async(url,init)=>{
+  const payload=JSON.parse(init.body);rounds++;
+  if(rounds===1)return new Response('data: '+JSON.stringify({type:'handoff',continuation:[{role:'assistant',content:'create requested file'}],calls:[{callId:'md1',name:'create_text_file',args:{filename:'trees.md',content:'# Trees\n\nTrees have roots, trunks and leaves.'}}]})+'\n\n',{headers:{'content-type':'text/event-stream'}});
+  assert.equal(payload.clientToolResults[0].ok,true);assert.match(payload.clientToolResults[0].content,/delivery.*pending/);
+  return new Response('data: {"type":"content","delta":"Created trees.md."}\n\ndata: {"type":"done"}\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ const h=harness(args=>client.streamChat(args));
+ try{await h.update('Can you create an md file markdown file about trees');assert.equal(rounds,2);assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'trees.md');assert.match(h.documents[0].bytes.toString(),/^# Trees/);assert.match(h.edits.at(-1),/Attached: trees.md/);}finally{h.bot.close();}
+});
+it('actual client SVG handoffs create five real page artifacts and deliver a five-page PDF',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');const {PDFDocument}=await import('pdf-lib');let rounds=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',fetchImpl:async()=>{
+  rounds++;
+  const event=rounds===1?{type:'handoff',continuation:[{role:'assistant',content:'make five pages'}],calls:Array.from({length:5},(_,i)=>({callId:`svg${i}`,name:'create_svg_image',args:{filename:'page.svg',svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${100+i}" height="200"><text x="5" y="30">Trees ${i+1}</text></svg>`}}))}:{type:'done'};
+  return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ const h=harness(args=>client.streamChat(args));
+ try{await h.update('Create a PDF about trees 5 pages');assert.equal(h.documents.length,1);assert.equal((await PDFDocument.load(h.documents[0].bytes)).getPageCount(),5);assert.match(h.edits.at(-1),/Attached:/);}finally{h.bot.close();}
+});
+it('no-file turns cannot execute local file handoffs even when the API suggests them',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let rounds=0,executions=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',fetchImpl:async(url,init)=>{
+  rounds++;
+  if(rounds===1)return new Response('data: '+JSON.stringify({type:'handoff',continuation:[{role:'assistant',content:'not authorized'}],calls:[{callId:'bad',name:'create_text_file',args:{filename:'unasked.md',content:'not requested'}}]})+'\n\n',{headers:{'content-type':'text/event-stream'}});
+  assert.equal(JSON.parse(init.body).clientToolResults[0].ok,false);
+  return new Response('data: {"type":"done"}\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ await client.streamChat({messages:[{role:'user',content:'Hello'}],executeTool:async()=>{executions++;return{ok:true};}});
+ assert.equal(executions,0);
+});
+it('a failed narration continuation does not discard a real requested Markdown artifact',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let rounds=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',fetchImpl:async()=>{
+  rounds++;
+  const event=rounds===1?{type:'handoff',continuation:[{role:'assistant',content:'write requested file'}],calls:[{callId:'md',name:'create_text_file',args:{filename:'trees.md',content:'# Trees\nRoots, trunks, branches and leaves.'}}]}:{type:'error',code:'PROVIDER_FAILED',message:'private diagnostic'};
+  return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ const h=harness(args=>client.streamChat(args));
+ try{
+  await h.update('Create an md file about trees');assert.equal(rounds,2);assert.equal(h.documents.length,1);
+  assert.match(h.edits.at(-1),/Attached: trees.md/);assert.doesNotMatch(h.edits.at(-1),/temporarily unavailable|private diagnostic/);
+ }finally{h.bot.close();}
+});
+it('failed stream with incomplete PDF artifacts still cannot deliver a partial five-page document',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');
+ const h=harness(async args=>{args.onArtifact({filename:'partial.svg',content:'<svg width="100" height="100"><text x="5" y="50">Only one page</text></svg>',mediaType:'image/svg+xml'});throw new NishAiError('failure',{code:'STREAM_ERROR'});});
+ try{await h.update('Create a PDF about trees 5 pages');assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/did not match your requested 5 pages/);}finally{h.bot.close();}
+});
