@@ -607,3 +607,14 @@ unsupported glyphs, layout overflow or bad contrast in the AI drawing still need
 regeneration. The bot cannot promise exact fidelity. “Good GUI/layout PDF” should
 redesign the identified document content, not substitute an essay about GUI
 principles. With no identifiable topic/document it should ask for the content.
+
+**Fix the credential-reuse warning:** In Suga Variables, set `BOT_CHAT_PASSWORD` to a new, unique chat-only password (or rotate `CHAT_KEY` if used as its fallback), rotate any service token previously sent in Telegram, and redeploy—never paste either value into logs or support chat.
+
+The startup check compares the chat password against configured token/key/secret/
+database-password values and logs only a fixed warning, never the matching key
+or value. Startup remains allowed for compatibility; this is a warning, not a
+claim that reuse is safe. The warning now also covers numbered database URLs and
+OAuth/service tokens, not only the original four provider-token variables.
+Password changes invalidate saved login sessions; unlock again with the new
+chat-only password. Keep the owner password independent too; owner access remains
+disabled for weak/non-distinct owner configuration without blocking normal chat.

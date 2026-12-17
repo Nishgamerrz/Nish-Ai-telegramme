@@ -1,3 +1,4 @@
+import {chatPasswordReusesCredential} from './credentialSafety.js';
 import {createResourceBudget} from './resourceBudget.js';
 import {startupDiagnostics} from './startupDiagnostics.js';
 import {createMediaProviders} from './mediaProviders.js';
@@ -47,7 +48,7 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     ].filter(Boolean),
   });
 
-  if([config.apiToken,config.telegramBotToken,config.clientApiToken,env.OPENAI_API_KEY].filter(Boolean).includes(env.BOT_CHAT_PASSWORD))logger.warn("Chat password reuses a service credential. Startup is allowed, but use a separate password to avoid exposing a provider credential in Telegram.");
+  if(chatPasswordReusesCredential(env))logger.warn("Chat password reuses a service credential. Startup is allowed, but use a separate password to avoid exposing a provider credential in Telegram.");
   let business;
   const providers=createProviderRegistry({env});
   const providerFetch=observedFetch(fetch,providers,'nish',()=>business?.pause());
