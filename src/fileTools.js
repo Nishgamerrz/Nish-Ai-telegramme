@@ -7,7 +7,7 @@ export const MAX_SINGLE_FILE_CHARS = 20_000;
 const NON_TEXT = new Set('pdf zip gz tgz tar 7z rar xlsx xlsm xls xlsb ods doc docx ppt pptx odt odp epub numbers pages pst ost exe dll so wasm bin png jpg jpeg gif webp tif tiff mp3 mp4 wav ogg flac mov sqlite db p12 pfx'.split(' '));
 // Text files may use custom extensions; a binary format name still needs a real encoder.
 const textExtension=ext=>/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(ext)&&!NON_TEXT.has(ext);
-export const OFFICE_MIMES={docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
+export const OFFICE_MIMES={pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',odt:'application/vnd.oasis.opendocument.text',epub:'application/epub+zip',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
 export function getExtension(name) { return String(name).split('.').at(-1).toLowerCase(); }
 export function sanitizeWorkspacePath(name, fallback = 'file.txt') {
   return String(name || fallback).replaceAll('\\','/').split('/').at(-1).replace(/[^A-Za-z0-9_. -]/g,'_').replace(/^\.+/,'').slice(0,120) || fallback;

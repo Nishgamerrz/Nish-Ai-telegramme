@@ -609,3 +609,10 @@ it('bounded DOCX and XLSX client tools deliver actual validated binary documents
   try{await h.update(prompt);assert.equal(h.documents.length,1);assert.equal(h.documents[0].bytes.subarray(0,4).toString('hex'),'504b0304');assert.match(h.edits.at(-1),/Attached: trees\.(docx|xlsx)/);}finally{h.bot.close();}
  }
 });
+it('PPTX ODT and EPUB client tools produce validated downloadable package bytes',async()=>{
+ const formats=[['PPTX','create_pptx_file',{filename:'trees.pptx',slides:[{title:'Trees',body:'Trees have roots and leaves.'}]}],['ODT','create_odt_file',{filename:'trees.odt',title:'Trees',paragraphs:['Trees have roots and leaves.']}],['EPUB','create_epub_file',{filename:'trees.epub',title:'Trees',chapters:[{title:'Roots',paragraphs:['Roots anchor trees.']}]}]];
+ for(const [format,name,args] of formats){
+  const h=harness(async request=>{assert.equal((await request.executeTool({name,args})).ok,true);return{content:'Document prepared.'};});
+  try{await h.update(`Create a ${format} file about trees`);assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,args.filename);assert.equal(h.documents[0].bytes.subarray(0,4).toString('hex'),'504b0304');}finally{h.bot.close();}
+ }
+});

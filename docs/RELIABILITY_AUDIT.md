@@ -217,3 +217,14 @@ SSE read-three-sources-then-write-file continuation. Tool-use instructions requi
 relevant available tools and fetched citations, not use-all-tools, invented search
 success or private reasoning exposure. This is not an upstream search-engine or
 provider-availability repair.
+
+## PPTX/ODT/EPUB encoders
+
+Added actual packaged document encoders and corresponding strict client handoffs,
+not extension renames. Tests inspect PPTX relationship targets, slide/theme parts,
+ODT/EPUB first uncompressed mimetype entry, EPUB navigation/spine ordering,
+readable-content roundtrip through bounded workers, escaping and quotas. Bot tests
+confirm downloadable binary attachments. No external app renderer was available
+for visual/desktop compatibility confirmation; text-reader/package validation is
+not proof of visual quality in PowerPoint or ebook apps. Full suite: 238 passed,
+zero failed/skipped, lint/build/diff checks passed.

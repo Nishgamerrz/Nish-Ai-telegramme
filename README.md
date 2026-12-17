@@ -713,3 +713,26 @@ OCR fallback (see vision configuration above). Vision descriptions are passed as
 untrusted input to normal chat, not financial verification or hidden reasoning.
 No free-tier availability, billing entitlement or always-working provider is
 assumed, and no images are sent to unconfigured providers.
+
+### Additional native document tools: PPTX, ODT, EPUB
+
+These client-owned handoffs supersede the earlier statement that these encoders
+were absent:
+
+- `create_pptx_file({filename,slides:[{title,body}],background?,foreground?,accent?})`:
+  a genuine OOXML deck, 1–12 text slides, title <=160 characters and body <=1200
+  characters per slide. Colors are optional `#RRGGBB`. Includes linked slides,
+  blank layout, master and theme. No animations, macros or arbitrary media embeds.
+- `create_odt_file({filename,title,paragraphs})`: ODF 1.3 text document, up to 80
+  nonempty paragraphs, proper manifest and uncompressed first mimetype entry.
+- `create_epub_file({filename,title,language?,chapters:[{title,paragraphs}]})`:
+  EPUB 3, up to 12 chapters, <=80 paragraphs/chapter, navigation and ordered spine.
+  Language defaults to `en`. No scripts, remote assets or DRM generated.
+
+Each call is limited to 18,000 serialized argument characters and 300 KB encoded
+package bytes. Existing current-request permissions, secret redaction, byte
+quotas and bounded document-reader checks apply before Telegram delivery. Text is
+XML-escaped; no arbitrary files or host paths can be packed. These are bounded
+basic document generators, not a promise of universal binary support or automatic
+pixel-perfect layout in every desktop/mobile viewer. Desktop Office/LibreOffice/
+ebook-reader compatibility still needs deployed/manual checks.
