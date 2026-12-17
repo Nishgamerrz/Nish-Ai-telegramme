@@ -396,7 +396,9 @@ separate Web/API-manager work; no website code is changed in this repository.
 
 PDF intent accepts colloquial requests such as “Can u create an pdf about trees” and
 “Bro make it much cooler and better gui in pdf.” Fresh PDF output now requires explicit PDF intent in the current request. Say
-“make the PDF better,” not just “make it better.” A previous PDF task does not grant
+“make the PDF better.” A referential layout edit such as “make it better” also
+works immediately after a successfully delivered PDF (within five minutes, with
+no intervening ordinary turn). Older/unverified history does not grant
 permission for a new export. Continue can resume an explicitly requested unfinished PDF,
 not a completed older task. The behavior is the same for all authorized users.
 The confusing “unsolicited PDF … withheld” notice is removed; greetings stay greetings.

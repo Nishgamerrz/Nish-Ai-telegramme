@@ -1,5 +1,5 @@
-// Current user request only. Never infer permission from saved history or file content.
-export function telegramOutputPolicy(request){
+// Current request plus optional app-verified immediate delivery, never saved/model-claimed history.
+export function telegramOutputPolicy(request,{recentPdfDelivered=false}={}){
  const text=String(request||'').trim();
  const noPdf=/\b(?:no\s+pdfs?|not\s+(?:an?\s+)?pdfs?|without\s+(?:a\s+)?pdfs?|(?:do\s+not|don't|dont|never)\s+(?:create|make|generate|send|attach|export)(?:\s+\w+){0,4}\s+pdfs?)\b/i.test(text);
  const instructional=/^(?:please\s+)?(?:how|why|what|explain|read|summarize|summarise|analyse|analyze)\b/i.test(text);
@@ -8,7 +8,10 @@ export function telegramOutputPolicy(request){
   /\bpdfs?\b[\s\S]{0,120}\b(?:improve|redesign|restyle|update|edit|enhance|revise|polish|cooler|better)\b/i.test(text)||
   /\b(?:want|need)\s+(?:an?\s+)?pdfs?\b/i.test(text)||
   /^(?:an?\s+)?pdf(?:\s+please)?[.!]?$/i.test(text)||/\bpdf\s+(?:banao|bana do)\b/i.test(text));
- const pdf=!noPdf&&!isCapabilitiesRequest(text)&&explicit;
+ // Only application-verified immediate delivery can authorize a referential layout edit.
+ const editFollowup=recentPdfDelivered&&!instructional&&/^(?:(?:please|bro+[ro]*)[,!\s]+)*(?:(?:make|improve|redesign|restyle|update|edit|enhance|revise|polish)\s+(?:it|that|this|the layout|its layout)\b|(?:improve|redesign|restyle|polish)\s+(?:the\s+)?(?:layout|design)\b)/i.test(text)&&!/\b(?:explain|how|why|instead|text only|inline|no files?)\b/i.test(text);
+ const designEdit=editFollowup&&(!/\bmake\b/i.test(text)||/\b(?:better|cooler|readable|professional|layout|design|colour|color|spacing|font|beautiful|polished|cleaner|larger|smaller)\b/i.test(text));
+ const pdf=!noPdf&&!isCapabilitiesRequest(text)&&(explicit||designEdit);
  const multiple=pdf&&/\b(?:multiple|several|separate|two|three|four|[2-4])\s+(?:\w+\s+){0,3}(?:pdfs|documents|files)\b/i.test(text);
  const saved=!noPdf&&/\b(?:send|return|download|attach|open|show|give)\b[\s\S]{0,120}\b(?:file|files|document|documents|pdf|report|it|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
  const files=!isCapabilitiesRequest(text)&&/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b/i.test(text);
@@ -17,7 +20,7 @@ export function telegramOutputPolicy(request){
 }
 export const pdfTool=name=>/^(?:create|generate|make|export)_pdf(?:_file)?$/i.test(String(name));
 // Match completion assertions, not capability descriptions, disclaimers or questions.
-export const pdfClaim=text=>/\b(?:i|we)(?:(?:['’]ve)|\s+have)?\s+(?:just\s+)?(?:created|generated|prepared|attached|made|exported)\b[^!?\n]{0,180}\bpdf\b|\b(?:your|the|this)\b[^!?\n]{0,100}\bpdf\b[^!?\n]{0,100}\b(?:is|was|has been)\s+(?:created|generated|attached|ready)\b|\bpdf\s+(?:is|was)\s+(?:ready|attached)\b/i.test(String(text));
+export const pdfClaim=text=>/^(?:just\s+)?(?:created|generated|prepared|attached|exported)\b[^!?\n]{0,180}\bpdf\b|\b(?:i|we)(?:(?:['’]ve)|\s+have)?\s+(?:just\s+)?(?:created|generated|prepared|attached|made|exported)\b[^!?\n]{0,180}\bpdf\b|\b(?:your|the|this)\b[^!?\n]{0,100}\bpdf\b[^!?\n]{0,100}\b(?:is|was|has been)\s+(?:created|generated|attached|ready)\b|\bpdf\s+(?:is|was)\s+(?:ready|attached)\b/im.test(String(text));
 export const CAPABILITY_RULE='Describe Telegram capabilities accurately: the virtual CLI cannot execute JavaScript, Lua or host programs. No sampled-video-frame interpretation is implemented here. Supported spreadsheet uploads can be read, but do not claim native XLSX artifact generation is supported by this client. Supported generated outputs are validated text/source, JSON/CSV, SVG images and explicitly requested PDFs. Web/vision features depend on configured available tools. Mentioning PDF capabilities does not authorize creating a file.';
 export function capabilityKind(request){
  const text=String(request).trim().replace(/^[A-Za-z0-9_]{1,64}:\s*/, '').replace(/^(?:(?:hello+|hi+|hey+|bro+[ro]*|please)[,\s!.]+)+/i,'');

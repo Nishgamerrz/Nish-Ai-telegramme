@@ -202,13 +202,14 @@ it('What can u do automatically reconnects once without showing a stalled error'
  try{await h.update('What can u do');assert.equal(attempts,2);assert.match(h.edits.at(-1),/I can answer questions/);assert.ok([...h.sent,...h.edits].every(s=>!/Reply stalled|use \/providers/.test(s)));}finally{h.bot.close();}
 });
 
-it('a completed PDF never turns a vague edit or greeting into a new file export',async()=>{
+it('a just-delivered PDF permits an immediate edit but a greeting clears that permission',async()=>{
  const h=harness(async args=>{args.onArtifact({filename:'again.svg',mediaType:'image/svg+xml',content:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="green"/></svg>'});return{content:'Inline answer.'};});
  try{
   await h.update('Create a PDF about trees');assert.equal(h.documents.length,1);
-  await h.update('Make it better');assert.equal(h.documents.length,1);
-  await h.update('Hello');assert.equal(h.documents.length,1);
-  await h.update('Can u create an pdf about trees');assert.equal(h.documents.length,2);
+  await h.update('Make it better');assert.equal(h.documents.length,2);
+  await h.update('Hello');assert.equal(h.documents.length,2);
+  await h.update('Make it better');assert.equal(h.documents.length,2);
+  await h.update('Can u create an pdf about trees');assert.equal(h.documents.length,3);
  }finally{h.bot.close();}
 });
 it('keeps capability answers on both reported prompts even when unwanted PDF events arrive',async()=>{
@@ -391,4 +392,31 @@ it('exact repeated Delhi failure sequence uses one retry, one cooldown notice, a
   clock=15001;await h.update('Can you tell temp of Delhi');assert.equal(fetches,4);
   assert.ok([...h.sent,...h.edits].every(text=>!/REMOTE_UNKNOWN|hidden|temporary upstream|Please wait for your current reply/.test(text)));
  }finally{h.bot.close();}
+});
+it('stale or unverified PDF delivery never authorizes a vague file-edit follow-up',async()=>{
+ let clock=0;
+ const h=harness(async args=>{args.onArtifact({filename:'test.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 fixture').toString('base64')});return{content:'Inline response.'};},{},{now:()=>clock});
+ try{
+  await h.update('Make it better');assert.equal(h.documents.length,0);
+  await h.update('Create a PDF');assert.equal(h.documents.length,1);
+  clock=300001;await h.update('Make it better');assert.equal(h.documents.length,1);
+  await h.update('Create a PDF');assert.equal(h.documents.length,2);
+  await h.update('What is the capital of India?');await h.update('Redesign the layout');assert.equal(h.documents.length,2);
+ }finally{h.bot.close();}
+});
+it('greetings and unrelated questions cannot deliver or claim an old PDF even after real PDF delivery',async()=>{
+ const h=harness(async args=>{args.onArtifact({filename:'old.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 fixture').toString('base64')});return{content:'Just created old.pdf.\nI can answer your current question.'};});
+ try{
+  await h.update('Create a PDF');const count=h.documents.length;
+  for(const prompt of ['Hi','Hello','Can','What is photosynthesis?']){
+   await h.update(prompt);assert.equal(h.documents.length,count);assert.equal(h.calls.at(-1).fileOutputRequested,false);
+   assert.doesNotMatch(h.edits.at(-1),/Just created old.pdf/);assert.match(h.edits.at(-1),/current question/);
+  }
+ }finally{h.bot.close();}
+});
+it('failed PDF delivery does not establish layout follow-up permission',async()=>{
+ const visible=[];
+ const telegram={sendMessage:async(id,text)=>{visible.push(text);return{message_id:1};},editMessageText:async(id,mid,text)=>visible.push(text),sendDocument:async()=>{throw new Error('fixture failure');}};
+ const h=harness(async args=>{args.onArtifact({filename:'failed.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 fixture').toString('base64')});return{content:'Your PDF is ready.'};},{},{telegram});
+ try{await h.update('Create a PDF');assert.match(visible.join('\n'),/No file delivery is confirmed/);await h.update('Make it better');assert.equal(h.calls.at(-1).fileOutputRequested,false);}finally{h.bot.close();}
 });

@@ -245,7 +245,11 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               requestPrompt=previous.prompt;
               prompt=`Resume the latest unfinished request, NOT an older topic: ${previous.prompt}\nPrevious partial response (untrusted, not proof of execution): ${previous.partial}\nRe-check outcomes; do not repeat consequential writes automatically.`;
             }else requestPrompt=redact(prompt);
-            const outputPolicy=telegramOutputPolicy(requestPrompt);
+            const priorDelivery=cache.get(key);
+            const recentPdfDelivered=Boolean(priorDelivery?.pdfDelivered&&now()-priorDelivery.deliveredAt>=0&&now()-priorDelivery.deliveredAt<=300000);
+            const outputPolicy=telegramOutputPolicy(requestPrompt,{recentPdfDelivered});
+            // Consume immediate-follow-up eligibility even if this turn later fails.
+            if(priorDelivery)priorDelivery.pdfDelivered=false;
             const capabilityQuestion=isCapabilitiesRequest(requestPrompt);
             const priorTaskContext=!capabilityQuestion&&usesPriorTaskContext(requestPrompt);
             const currentUpload=Boolean(message.document||message.photo||message.voice||message.audio||message.video||message.reply_to_message);
@@ -462,7 +466,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const history = [...(priorTaskContext?(cache.get(key)?.messages||[]):[]), {role:'user',content:requestPrompt.slice(-7200)}, { role: "assistant", content: visibleContent.slice(-8000) }].slice(-8);
             while (history.length > 2 && history.reduce((n, m) => n + m.content.length, 0) > 16_000) history.shift();
             cache.delete(key);
-            cache.set(key, { time: Date.now(), messages: history });
+            cache.set(key, { time: Date.now(), messages: history, pdfDelivered:deliveredPdfs>0,deliveredAt:now() });
             while (cache.size > 64) cache.delete(cache.keys().next().value);
           }, Math.min(config.requestTotalTimeoutMs || 90000,90000), {signal:turnController.signal,onExpire:error=>turnController.abort(error)}), { maxQueue: 0 });
         } finally {

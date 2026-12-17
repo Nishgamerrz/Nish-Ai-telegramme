@@ -239,3 +239,13 @@ Do not claim editing exists where only OCR/image description is supported. Test
 missing/expired/cross-user IDs and ensure clear safe validation errors. No real
 user upload, secret or private prompt should be put in logs. These website/API/
 Devtools changes are NOT implemented in the Telegram repository.
+
+### Audit update: narrowly verified immediate layout follow-ups
+
+The latest Telegram requirements supersede the earlier blanket rejection of
+vague edits **only** for an immediately preceding application-confirmed PDF
+delivery. Telegram now permits “make it better”/layout edits within five minutes
+when there has been no intervening ordinary turn. Model claims, saved history,
+failed delivery and expired state never establish this permission. Explicit
+negation/inline requests still win. Do not infer permission from arbitrary
+provider history or apply this rule globally to greetings/unrelated questions.
