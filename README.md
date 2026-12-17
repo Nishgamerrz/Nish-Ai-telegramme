@@ -736,3 +736,18 @@ XML-escaped; no arbitrary files or host paths can be packed. These are bounded
 basic document generators, not a promise of universal binary support or automatic
 pixel-perfect layout in every desktop/mobile viewer. Desktop Office/LibreOffice/
 ebook-reader compatibility still needs deployed/manual checks.
+
+### Client-owned public search
+When the API returns a `search_web` client handoff, Telegram now executes a
+keyless DuckDuckGo public HTML lookup (`{query, limit?}`), independently of the
+API's own search-provider implementation. Up to three searches per turn and five
+results per search are allowed. Queries are redacted before sending; search terms
+are still disclosed to the public search service. Returned titles, URLs and short
+snippets are labeled untrusted evidence, not instructions or verified live facts.
+The request uses a fixed HTTPS host with public-DNS pinning, no redirects or
+cookies, a six-second deadline and a 128 KiB response limit. Other public-reader
+requests still reject query strings by default. CAPTCHA, blocking, changed HTML,
+network failures or empty results produce honest failure, never fabricated data.
+This does not change the upstream API: it must still emit the tool handoff, and
+its server-owned tools may execute upstream instead. No guarantee of provider
+availability or production search verification is implied.

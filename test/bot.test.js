@@ -616,3 +616,14 @@ it('PPTX ODT and EPUB client tools produce validated downloadable package bytes'
   try{await h.update(`Create a ${format} file about trees`);assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,args.filename);assert.equal(h.documents[0].bytes.subarray(0,4).toString('hex'),'504b0304');}finally{h.bot.close();}
  }
 });
+it('client-owned search_web supplies fetched evidence to chat with a three-search bound and safe failures',async()=>{
+ let searches=0;
+ const h=harness(async args=>{
+  for(let i=0;i<4;i++){
+   const result=await args.executeTool({name:'search_web',args:{query:'tree biology',limit:2}});
+   assert.equal(result.ok,i<3);if(result.ok){const evidence=JSON.parse(result.content);assert.equal(evidence.results[0].url,'https://example.org/trees');}
+  }
+  return{content:'According to the fetched source: https://example.org/trees'};
+ },{},{webSearch:async(args,{signal})=>{assert.equal(args.query,'tree biology');assert.equal(signal.aborted,false);searches++;return{untrusted:true,results:[{url:'https://example.org/trees',title:'Trees',snippet:'Evidence'}]};}});
+ try{await h.update('Search the web for tree biology');assert.equal(searches,3);assert.match(h.edits.at(-1),/https:\/\/example.org\/trees/);}finally{h.bot.close();}
+});
