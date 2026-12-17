@@ -85,3 +85,16 @@ occurred. Unit coverage confirms the former 90-second truncation is gone; an
 exact five-page-request silence test confirms safe termination and no retry.
 Provider/hosting deadlines can still terminate requests earlier; no live provider
 or Suga recovery is established by these tests.
+
+## Explicit multipage delivery
+
+The exact request "Can you create an pdf about trees 5 pages" now passes a
+five-page requirement into the live prompt and distinguishes pages from separate
+PDF files. Explicit numeric counts from 1–40 are checked against the actual PDF
+before Telegram delivery. A one-page SVG no longer takes precedence over a
+returned multipage PDF. Wrong-page-count PDFs are withheld with an honest
+incomplete-result notice, not announced as the requested document. Tests deliver
+a real five-page fixture and reject a real one-page substitute. SVG conversion
+remains single-canvas/single-page; this change does not add a multipage layout
+engine or guarantee the upstream generator is available. Page-count inspection
+does not establish content accuracy, typography quality or complete coverage.

@@ -16,7 +16,9 @@ export function telegramOutputPolicy(request,{recentPdfDelivered=false}={}){
  const saved=!noPdf&&/\b(?:send|return|download|attach|open|show|give)\b[\s\S]{0,120}\b(?:file|files|document|documents|pdf|report|it|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
  const files=!isCapabilitiesRequest(text)&&/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b/i.test(text);
  const offer=saved||files||/\b(?:pin|find|locate|select)\b[\s\S]{0,120}\b(?:file|files|document|pdf|report|sheet|spreadsheet|workbook|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
- return {pdf,maximumPdfs:multiple?4:1,saved,files,offer};
+ const pageMatch=text.match(/\b(\d{1,2})[ -]*pages?\b/i);
+ const requestedPages=pdf&&pageMatch&&Number(pageMatch[1])>=1&&Number(pageMatch[1])<=40?Number(pageMatch[1]):null;
+ return {pdf,maximumPdfs:multiple?4:1,saved,files,offer,requestedPages};
 }
 export const pdfTool=name=>/^(?:create|generate|make|export)_pdf(?:_file)?$/i.test(String(name));
 // Match completion assertions, not capability descriptions, disclaimers or questions.

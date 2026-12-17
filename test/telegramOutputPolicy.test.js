@@ -56,3 +56,10 @@ test('layout follow-ups require verified recent delivery, never mere saved PDF h
  }
  assert.equal(pdfClaim('Just created old.pdf.'),true);
 });
+test('page count belongs to one requested PDF, not a request for many separate PDFs',()=>{
+ const p=telegramOutputPolicy('Can you create an pdf about trees 5 pages');
+ assert.equal(p.pdf,true);assert.equal(p.requestedPages,5);assert.equal(p.maximumPdfs,1);
+ assert.equal(telegramOutputPolicy('Create a 5-page PDF').requestedPages,5);
+ assert.equal(telegramOutputPolicy('Read a 5-page PDF').requestedPages,null);
+ assert.equal(telegramOutputPolicy('Hi 5 pages').pdf,false);
+});

@@ -430,3 +430,24 @@ it('five-page PDF generation silence times out once without retrying generation 
   await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
  }finally{h.bot.close();}
 });
+it('exact five-page trees request delivers a genuine five-page PDF, not a parallel one-page SVG',async()=>{
+ const {PDFDocument}=await import('pdf-lib');const doc=await PDFDocument.create();for(let i=0;i<5;i++)doc.addPage([300,400]);const bytes=Buffer.from(await doc.save());
+ const h=harness(async args=>{
+  assert.match(args.messages.at(-1).content,/exactly 5 pages in one PDF/);
+  args.onArtifact({filename:'trees.pdf',mediaType:'application/pdf',encoding:'base64',content:bytes.toString('base64')});
+  args.onArtifact({filename:'trees.svg',mediaType:'image/svg+xml',content:'<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="green"/></svg>'});
+  return{content:'Your trees PDF is ready.'};
+ });
+ try{
+  await h.update('Can you create an pdf about trees 5 pages');assert.equal(h.documents.length,1);
+  assert.equal((await PDFDocument.load(h.documents[0].bytes)).getPageCount(),5);assert.match(h.edits.at(-1),/Attached: trees.pdf/);
+ }finally{h.bot.close();bytes.fill(0);}
+});
+it('one-page output cannot be claimed or delivered as the requested five-page PDF',async()=>{
+ const {PDFDocument}=await import('pdf-lib');const doc=await PDFDocument.create();doc.addPage();const bytes=Buffer.from(await doc.save());
+ const h=harness(async args=>{args.onArtifact({filename:'trees.pdf',mediaType:'application/pdf',encoding:'base64',content:bytes.toString('base64')});return{content:'Your 5-page PDF is ready.'};});
+ try{
+  await h.update('Can you create an pdf about trees 5 pages');assert.equal(h.documents.length,0);
+  assert.ok(h.edits.some(t=>/did not match your requested 5 pages/.test(t)));assert.ok(h.edits.every(t=>!/Your 5-page PDF is ready/.test(t)));
+ }finally{h.bot.close();bytes.fill(0);}
+});
