@@ -72,3 +72,16 @@ Tests cover immediate edit success, expiration, intervening question/greeting,
 failed delivery and explicit fresh creation. A missing stale-claim form,
 "Just created old.pdf", is now removed on non-PDF turns. Existing generated-file
 branding rules are unchanged; no unconditional file prompt was reintroduced.
+
+## PDF generation deadline follow-up
+
+Found a hidden 90-second outer Telegram deadline despite a configured default
+180-second AI stream budget. Both now use one bounded timeout helper, honoring
+AI_TOTAL_TIMEOUT_MS (default 180000, maximum 300000). Time spent on attachments
+and delivery remains inside the outer budget; this is not an unlimited request.
+Idle/heartbeat checks and cancellation remain enabled. PDF generation is never
+automatically repeated after timeout, since tool execution may already have
+occurred. Unit coverage confirms the former 90-second truncation is gone; an
+exact five-page-request silence test confirms safe termination and no retry.
+Provider/hosting deadlines can still terminate requests earlier; no live provider
+or Suga recovery is established by these tests.

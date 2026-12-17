@@ -420,3 +420,13 @@ it('failed PDF delivery does not establish layout follow-up permission',async()=
  const h=harness(async args=>{args.onArtifact({filename:'failed.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 fixture').toString('base64')});return{content:'Your PDF is ready.'};},{},{telegram});
  try{await h.update('Create a PDF');assert.match(visible.join('\n'),/No file delivery is confirmed/);await h.update('Make it better');assert.equal(h.calls.at(-1).fileOutputRequested,false);}finally{h.bot.close();}
 });
+it('five-page PDF generation silence times out once without retrying generation or blocking the chat',async()=>{
+ let attempts=0;
+ const h=harness(async args=>{attempts++;await new Promise(resolve=>args.signal.addEventListener('abort',resolve,{once:true}));return {content:'late output'};},{requestIdleTimeoutMs:20,requestTotalTimeoutMs:1000});
+ try{
+  await h.update('Can you create an pdf about trees 5 pages');
+  assert.equal(attempts,1);assert.equal(h.documents.length,0);
+  assert.match(h.edits.at(-1),/stopped responding/);assert.doesNotMatch(h.edits.at(-1),/late output/);
+  await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
+ }finally{h.bot.close();}
+});
