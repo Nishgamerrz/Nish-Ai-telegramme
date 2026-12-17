@@ -139,3 +139,31 @@ test('Telegram selected-database request loads only that source and never silent
  await update('hello');const unrequested=await request.executeTool({name:'load_database_file',args:{database:1,filename:'sales.csv'}});assert.equal(unrequested.ok,false);assert.equal(sourceReads,4);
  }finally{await app.shutdown();}
 });
+test('bare PDF requests retrieve only scoped saved PDFs without model regeneration and clarify ambiguity',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'pdf-retrieval-'));let app,reply='',extra;const sent=[];
+ const call=(id,text,command,args='')=>app.handle({message:message(id),text,rawText:text,command,args,send:async(body,options)=>{reply=body;extra=options;}});
+ try{
+  app=await createBusiness({env:{BOT_CHAT_PASSWORD:'fixture-pass',BUSINESS_DB_PATH:join(dir,'store.sqlite')},telegram:{sendDocument:async(chat,filename)=>sent.push({chat,filename})}});
+  await call(1,'/login','login','fixture-pass');await call(2,'/login','login','fixture-pass');
+  await call(1,'Broo can u give pdf fi');assert.match(reply,/No saved PDF/);assert.equal(sent.length,0);
+  const bytes=salesPdf();await app.savedFiles.save(message(1),{filename:'trees.pdf',buffer:bytes});
+  assert.equal(await call(1,'Broo can u give pdf fi'),true);assert.equal(sent.length,1);assert.equal(sent[0].filename,'trees.pdf');
+  await call(2,'give the PDF file');assert.match(reply,/No saved PDF/);assert.equal(sent.length,1);
+  await app.savedFiles.save(message(1),{filename:'other.pdf',buffer:Buffer.concat([bytes,Buffer.from('\n% different original')])});
+  await call(1,'give the PDF file');assert.match(reply,/Which saved PDF/);assert.equal(extra.reply_markup.inline_keyboard.length,2);assert.equal(sent.length,1);
+  assert.equal(await call(1,'give a PDF about trees 5 pages'),false);
+  assert.equal(await call(1,'Do not give PDF file'),false);
+ }finally{await app?.close();await rm(dir,{recursive:true,force:true});}
+});
+test('saved-PDF receipts follow actual send success and verify requested page count before sending',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'pdf-receipt-'));let app,fail=false;let sends=0;
+ try{
+  app=await createBusiness({env:{BOT_CHAT_PASSWORD:'fixture-pass',BUSINESS_DB_PATH:join(dir,'store.sqlite')},telegram:{sendDocument:async()=>{if(fail)throw new Error('fixture failure');sends++;}}});
+  await app.handle({message:message(1),command:'login',args:'fixture-pass',text:'',send:async()=>{}});
+  const id=await app.savedFiles.save(message(1),{filename:'trees.pdf',buffer:salesPdf()});
+  await assert.rejects(()=>app.sendSavedFile(message(1),{id},{expectedPages:5}),/page count/);assert.equal(sends,0);
+  const result=await app.sendSavedFile(message(1),{id},{expectedPages:1});assert.equal(sends,1);
+  assert.deepEqual(result.delivery,{filename:'trees.pdf',mediaType:'application/pdf',pageCount:1});
+  fail=true;await assert.rejects(()=>app.sendSavedFile(message(1),{id}),/fixture failure/);assert.equal(sends,1);
+ }finally{await app?.close();await rm(dir,{recursive:true,force:true});}
+});
