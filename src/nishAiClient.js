@@ -543,7 +543,7 @@ export function createNishAiClient({
               call.args && typeof call.args === "object" && !Array.isArray(call.args);
             let result;
             if (!valid) throw new NishAiError("Nish AI returned an invalid tool call. Please try again.", { code:"INVALID_HANDOFF" });
-            else if ([...CLIENT_FILE_TOOLS,"run_virtual_cli","run_curl","load_database_file","search_database_files","pin_file","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)) {
+            else if ([...CLIENT_FILE_TOOLS,"search_web","run_virtual_cli","run_curl","load_database_file","search_database_files","pin_file","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)) {
               result = CLIENT_FILE_TOOLS.includes(name)&&!fileOutputRequested?{ok:false,error:"No file requested"}:executeTool ? await executeTool({ name, args:call.args }) : { ok:false,error:"CLI disabled or unauthorized" };
             } else if(['fetch_url_markdown','deep_scrape'].includes(name)){
               try{
@@ -551,13 +551,13 @@ export function createNishAiClient({
                 const content=await publicReader(call.args.url,{signal:masterAbort.signal});
                 let bounded=content.slice(0,6000);while(JSON.stringify(bounded).length>6000)bounded=bounded.slice(0,-100);
                 result={ok:true,content:bounded};
-              }catch{result={ok:false,error:'Public page blocked, unavailable or over limits; use search_web server-side or explain that browsing failed.'};}
+              }catch{result={ok:false,error:'Public page blocked, unavailable or over limits; use search_web if available or explain that browsing failed.'};}
             } else {
               result = await executeBrowserToolFallback(call);
-              if(!result.ok)result.error='This browser-only tool is unavailable. Use server-side search_web for web search, or answer without browsing; never claim a search succeeded.';
+              if(!result.ok)result.error='This browser-only tool is unavailable. Use search_web for web search, or answer without browsing; never claim a search succeeded.';
             }
             const res = { id: String(call.callId || "invalid"), name, ok:result.ok === true,
-              ...(result.ok ? { content: String(result.content || "Completed").slice(0,7000) } : { error:[...CLIENT_FILE_TOOLS,"run_virtual_cli","run_curl","load_database_file","search_database_files","pin_file","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)?"Unsupported, disabled, blocked or failed tool operation":String(result.error || "Unsupported tool operation").slice(0,500) }) };
+              ...(result.ok ? { content: String(result.content || "Completed").slice(0,7000) } : { error:[...CLIENT_FILE_TOOLS,"search_web","run_virtual_cli","run_curl","load_database_file","search_database_files","pin_file","send_saved_file","recall_chat_memory","read_workspace_file","inspect_workspace_tree"].includes(name)?"Unsupported, disabled, blocked or failed tool operation":String(result.error || "Unsupported tool operation").slice(0,500) }) };
             await recordToolEvent(call.id||call.callId, call.name, res.ok ? "completed" : "failed");
             return res;
           },{signal:masterAbort.signal});

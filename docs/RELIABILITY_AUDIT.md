@@ -228,3 +228,13 @@ confirm downloadable binary attachments. No external app renderer was available
 for visual/desktop compatibility confirmation; text-reader/package validation is
 not proof of visual quality in PowerPoint or ebook apps. Full suite: 238 passed,
 zero failed/skipped, lint/build/diff checks passed.
+
+## Client-owned search follow-up
+Added bounded `search_web` handoff dispatch and keyless public HTML retrieval,
+with fixed endpoint, redacted query, turn quota, cancellation, pinned public DNS,
+size/deadline limits and untrusted normalized result snippets. Fixture tests cover
+parsing, unsafe result URLs, challenges, cancellation, invalid args, turn quota
+and transport query opt-in/host/private-DNS rejection. External search access was
+not verified (sandbox outbound policy excludes the endpoint); fixtures do not
+prove service availability. Upstream must still request a client handoff; this
+patch does not change upstream tool definitions or override server-owned calls.
