@@ -348,3 +348,14 @@ it('normalizes arbitrary SSE error codes so remote errors cannot bypass retry po
   });
  }
 });
+it('parallel read handoffs keep per-call progress IDs and ordered tool results across a file barrier',async()=>{
+ const {setTimeout:delay}=await import('node:timers/promises');let round=0,active=0,peak=0;const events=[],statuses=[];
+ const calls=[...Array.from({length:3},(_,i)=>({callId:`read${i}`,name:'fetch_url_markdown',args:{url:`https://example.test/${i}`}})),{callId:'write',name:'create_text_file',args:{filename:'sources.md',content:'Sources'}}];
+ const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',publicReader:async url=>{active++;peak=Math.max(peak,active);await delay((3-Number(url.at(-1)))*3);active--;events.push(url);return 'Evidence '+url;},fetchImpl:async(url,init)=>{
+  if(++round===1)return sseResponse([{type:'handoff',calls,continuation:[{role:'assistant',content:'read sources then write'}]}]);
+  const body=JSON.parse(init.body);assert.deepEqual(body.clientToolResults.map(r=>r.id),['read0','read1','read2','write']);assert.ok(body.clientToolResults.every(r=>r.ok));return sseResponse([{type:'done'}]);
+ }});
+ await client.streamChat({fileOutputRequested:true,messages:[{role:'user',content:'Compare these sources in a Markdown file'}],onToolStatus:status=>statuses.push(status),executeTool:async call=>{assert.equal(call.name,'create_text_file');assert.equal(active,0);assert.equal(events.length,3);return{ok:true,content:'artifact accepted'};}});
+ assert.equal(peak,3);assert.equal(round,2);
+ const final=statuses.at(-1).tools;assert.equal(final.length,4);assert.ok(final.every(tool=>tool.status==='completed'));
+});

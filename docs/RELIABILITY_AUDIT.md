@@ -203,3 +203,17 @@ ZIP signatures, and existing resource-bounded Office readers validate before sen
 Tests roundtrip actual generated documents through those readers and assert XLSX
 formula-looking values remain inline strings. No all-binary-generation claim,
 host execution, macro support or new external provider is introduced.
+
+## Read-only tool concurrency
+
+Previously all delegated calls were sequential. Added a three-wide scheduler
+only for a fixed set of independent read operations. Contiguous read groups
+finish before mutation/file/loading barriers; results preserve request order,
+cancellation is checked before launches, and thrown failures drain existing reads
+without starting later side effects. Progress now uses callId when id is absent
+so simultaneous calls to the same tool do not collapse into one status entry.
+Tests verify concurrency peak/order, barriers, cancellation/failure, and an actual
+SSE read-three-sources-then-write-file continuation. Tool-use instructions require
+relevant available tools and fetched citations, not use-all-tools, invented search
+success or private reasoning exposure. This is not an upstream search-engine or
+provider-availability repair.

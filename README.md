@@ -690,3 +690,26 @@ XLSX generation was unsupported. They are not support for every binary format,
 macros, password-protected files, arbitrary Office layouts or embedded programs.
 The API must issue these documented client handoffs or provide valid artifact
 bytes; a prose claim remains insufficient. No PPTX/ODT/EPUB encoder is added here.
+
+### Bounded parallel read tools and progress
+
+Client handoffs may run at most three contiguous allowlisted read operations in
+parallel: public GET/page reads, workspace inspection/reads, scoped chat recall
+and selected-database searches. Returned results remain in call order even when
+responses finish out of order. Mutations, artifact production, saved-file sends,
+workspace loading and unknown tools are sequential barriers. PDF pages therefore
+retain creation order. Cancellation/failure prevents later groups from starting;
+launched reads are drained before a thrown error propagates.
+
+This does not run every tool or provide unrestricted shell execution. Live search
+remains API-owned (`search_web` when configured/available); this client offers
+bounded SSRF-protected public page/GET readers for supporting source inspection,
+not a new search engine. Instructions require citing actual fetched evidence and
+honest failures. Progress uses safe tool states; private model reasoning remains
+hidden. Multiple calls to the same tool retain separate call-ID progress entries.
+
+Image uploads already try explicitly configured vision providers before bounded
+OCR fallback (see vision configuration above). Vision descriptions are passed as
+untrusted input to normal chat, not financial verification or hidden reasoning.
+No free-tier availability, billing entitlement or always-working provider is
+assumed, and no images are sent to unconfigured providers.
