@@ -264,12 +264,12 @@ it('standalone weather questions after PDF/curl turns do not replay old tasks or
  }finally{h.bot.close();}
 });
 it('plain follow-up history never replays file-generation rules and retains useful conversation',async()=>{
- const h=harness(async()=>({content:'A useful answer.'}));
+ const h=harness(async args=>{args.onArtifact({filename:'data.json',content:'{}'});return{content:'A useful answer.'};});
  try{
   await h.update('Create a JSON file');await h.update('Explain that instead');
   const previous=h.calls[1].messages[0];assert.equal(previous.content,'Create a JSON file');
   assert.doesNotMatch(previous.content,/explicitly requests|artifacts|Telegram converts/);
-  assert.equal(h.calls[1].messages[1].content,'A useful answer.');
+  assert.equal(h.calls[1].messages[1].content,'A useful answer.\n\nAttached: data.json');
  }finally{h.bot.close();}
 });
 it('stale SVG conversion errors cannot replace an unrelated weather answer or run PDF tools',async()=>{
@@ -479,4 +479,21 @@ it('prose-only and placeholder artifacts never count as delivered PDFs or poison
    await h.update('Explain that');
   }finally{h.bot.close();}
  }
+});
+it('an explicit custom-extension file is delivered with its real filename and text bytes',async()=>{
+ const h=harness(async args=>{assert.equal(args.fileOutputRequested,true);args.onArtifact({filename:'shader.wgsl',content:'// WGSL source\nfn main() {}'});return {content:'Created shader.wgsl.'};});
+ try{await h.update('Create shader.wgsl');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'shader.wgsl');assert.equal(h.documents[0].bytes.toString(),'// WGSL source\nfn main() {}');}finally{h.bot.close();}
+});
+it('custom-file prose alone cannot claim completed file delivery',async()=>{
+ const h=harness(async()=>({content:'Your shader.wgsl is attached: sandbox:/shader.wgsl'}));
+ try{await h.update('Create shader.wgsl');assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/No requested file was delivered/);assert.doesNotMatch(h.edits.at(-1),/sandbox:/);}finally{h.bot.close();}
+});
+it('explicit emphatic PDF retry keeps the recent five-page requirement but a new topic does not inherit it',async()=>{
+ const h=harness(async()=>({content:'No artifact returned.'}));
+ try{
+  await h.update('Create a PDF about trees 5 pages');
+  await h.update('Brororo giveeeee Pdf fileeeeeee not text');
+  assert.equal(h.calls.at(-1).fileOutputRequested,true);assert.match(h.calls.at(-1).messages.at(-1).content,/exactly 5 pages/);
+  await h.update('Create a PDF about dogs');assert.doesNotMatch(h.calls.at(-1).messages.at(-1).content,/exactly 5 pages/);
+ }finally{h.bot.close();}
 });

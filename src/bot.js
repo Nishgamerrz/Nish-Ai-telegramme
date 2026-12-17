@@ -250,6 +250,8 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const priorDelivery=cache.get(key);
             const recentPdfDelivered=Boolean(priorDelivery?.pdfDelivered&&now()-priorDelivery.deliveredAt>=0&&now()-priorDelivery.deliveredAt<=300000);
             const outputPolicy=telegramOutputPolicy(requestPrompt,{recentPdfDelivered});
+            // Carry the page requirement, not execution permission, into an explicit file retry.
+            if(outputPolicy.pdf&&!outputPolicy.requestedPages&&priorDelivery?.requestedPdfPages&&now()-priorDelivery.deliveredAt>=0&&now()-priorDelivery.deliveredAt<=300000&&(recentPdfDelivered||(/\b(?:give+|send|return)\b/i.test(requestPrompt)&&!/\b(?:about|on|for|instead)\b/i.test(requestPrompt))))outputPolicy.requestedPages=priorDelivery.requestedPdfPages;
             // Consume immediate-follow-up eligibility even if this turn later fails.
             if(priorDelivery)priorDelivery.pdfDelivered=false;
             const capabilityQuestion=isCapabilitiesRequest(requestPrompt);
@@ -463,9 +465,10 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               finally { file.buffer.fill(0); }
             }
             if(stopped||turnController.signal.aborted)return;
-            const fileDeliveryFailed=(skippedArtifacts&&deliveredNames.length===0)||(outputPolicy.pdf&&deliveredPdfs===0);
+            const fileDeliveryFailed=(skippedArtifacts&&deliveredNames.length===0)||(outputPolicy.pdf&&deliveredPdfs===0)||(outputPolicy.files&&deliveredNames.length===0);
             if(fileDeliveryFailed&&pageCountMismatch)answer=`Thought for ${duration}\n\nThe returned PDF did not match your requested ${outputPolicy.requestedPages} pages, so it was not delivered as a completed document. No matching PDF delivery is confirmed.`;
             else if(fileDeliveryFailed&&outputPolicy.pdf&&!artifacts.length)answer=`Thought for ${duration}\n\nNo PDF was delivered. The AI returned text without a PDF file or a complete set of SVG page artifacts. A description or download link is not a generated file.`;
+            else if(fileDeliveryFailed&&outputPolicy.files&&!artifacts.length)answer=`Thought for ${duration}\n\nNo requested file was delivered. The AI returned text without a supported file artifact. A filename or placeholder description is not a download.`;
             else if(fileDeliveryFailed)answer=`Thought for ${duration}\n\nThe returned file could not be rendered or delivered. No file delivery is confirmed. Please try a simpler self-contained SVG or regenerate the document.`;
             else if(deliveredNames.length){if(outputPolicy.pdf)answer=`Thought for ${duration}\n\n${assembledPages?'Combined the SVG pages into one PDF.':'PDF delivery completed.'}`;answer+=`\n\nAttached: ${deliveredNames.join(', ')}`;}
             const chunks = chunkTelegramMessage(answer);
@@ -485,7 +488,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const history = [...(priorTaskContext?(cache.get(key)?.messages||[]):[]), {role:'user',content:requestPrompt.slice(-7200)}, { role: "assistant", content: answer.replace(/^Thought for [^\n]+\n\n/,'').slice(-8000) }].slice(-8);
             while (history.length > 2 && history.reduce((n, m) => n + m.content.length, 0) > 16_000) history.shift();
             cache.delete(key);
-            cache.set(key, { time: Date.now(), messages: history, pdfDelivered:deliveredPdfs>0,deliveredAt:now() });
+            cache.set(key, { time: Date.now(), messages: history, pdfDelivered:deliveredPdfs>0,requestedPdfPages:outputPolicy.pdf?outputPolicy.requestedPages:null,deliveredAt:now() });
             while (cache.size > 64) cache.delete(cache.keys().next().value);
           }, replyTimeoutMs(config), {signal:turnController.signal,onExpire:error=>turnController.abort(error)}), { maxQueue: 0 });
         } finally {

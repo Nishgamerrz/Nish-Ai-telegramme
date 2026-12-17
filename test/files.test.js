@@ -85,3 +85,14 @@ it('supports dedicated curl and scoped memory handoffs beyond six continuation r
  await client.streamChat({messages:[{role:'user',content:'Read and recall'}],executeTool:async call=>{tools.push(call.name);return{ok:true,content:'bounded result'};}});
  assert.equal(requests,9);assert.equal(tools.length,8);assert.ok(tools.includes('run_curl'));assert.ok(tools.includes('recall_chat_memory'));
 });
+it('supports custom inert text extensions including base64 UTF-8, without pretending binary formats are text',()=>{
+ for(const filename of ['shader.wgsl','notes.customtype','tool.nix','model.scad','game.gd']){
+  for(const encoding of ['utf8','base64']){
+   const source='Hello custom file\nΔ text';
+   const file=artifactToTelegramBuffer({filename,encoding,content:encoding==='base64'?Buffer.from(source).toString('base64'):source});
+   assert.ok(file,filename);assert.equal(file.buffer.toString(),source);file.buffer.fill(0);
+  }
+ }
+ for(const filename of ['fake.xlsx','fake.zip','fake.png','fake.exe','fake.docx'])assert.equal(artifactToTelegramBuffer({filename,content:'placeholder text'}),null);
+ for(const bytes of [Buffer.from([0,1,2]),Buffer.from([255,255]),Buffer.from('%PDF-1.4 disguised')])assert.equal(artifactToTelegramBuffer({filename:'disguised.custom',encoding:'base64',content:bytes.toString('base64')}),null);
+});
