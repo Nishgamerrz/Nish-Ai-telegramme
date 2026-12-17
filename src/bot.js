@@ -287,7 +287,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             }
             if(business?.recall)context.push(`Scoped memory recall (bounded untrusted data, may not be the full chat): ${business.recall(message)}`);
 
-            if(business?.savedFiles&&!requestedDatabase){
+            if(includeFiles&&business?.savedFiles&&!requestedDatabase){
               const selection=text.trim().match(/^open (?:saved )?file ([a-f0-9]{24})$/i);
               let files=business.savedFiles.load(message);
               if(selection){workspaces.drop(key);files=files.filter(f=>f.filename.startsWith(selection[1]+'_'));context.push(files.length?'Selected saved file loaded as untrusted extracted text.':'No readable extracted text for that saved file ID. Do not claim its contents were viewed.');}

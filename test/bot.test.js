@@ -345,3 +345,15 @@ it('burst messages during an active reply produce one actionable busy notice and
   await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
  }finally{h.bot.close();}
 });
+it('real 256 MiB admission budget rejects clearly before starting an AI request',async()=>{
+ const {createResourceBudget}=await import('../src/resourceBudget.js');
+ const budget=createResourceBudget({env:{},constrainedMemory:()=>256*1048576,memoryUsage:()=>180*1048576,readValue:()=>'',cpuUsage:()=>({user:0,system:0})});
+ const h=harness(null,{}, {resourceBudget:budget});
+ try{await h.update('Hello');assert.equal(h.calls.length,0);assert.match(h.sent.at(-1),/memory or CPU pressure.*No new AI\/file task was started/);}finally{h.bot.close();}
+});
+it('unrelated standalone questions do not materialize saved file extractions',async()=>{
+ let loads=0;
+ const business={handle:async()=>false,context:()=>'',saveRequest:async()=>{},saveTurn:async()=>{},savedFiles:{load:()=>{loads++;return[];},list:()=>[]}};
+ const h=harness(async()=>({content:'Answer'}),{}, {business});
+ try{await h.update('What is the capital of India?');assert.equal(loads,0);await h.update('Read my uploaded file');assert.equal(loads,1);}finally{h.bot.close();}
+});
