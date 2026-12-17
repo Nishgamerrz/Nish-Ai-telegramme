@@ -143,3 +143,15 @@ An unsafe/unrenderable SVG could therefore lose a usable fallback. SVGs are now
 tried first without destroying native candidates; normal delivered-PDF count
 limits prevent duplicate delivery on success. Tests cover both artifact arrival
 orders and preserve existing successful-custom-layout preference tests.
+
+## Inline/no-file intent recheck
+
+Found false positives: the non-PDF file detector matched action words inside
+explanatory questions, and explicit no-file/inline-only instructions did not
+reliably override artifact permission. No-file negation now wins over PDF/file/
+saved-file offers, and instructional questions (including greeting/bro prefixes
+and tell-me-how) do not authorize generated attachments. Positive tests preserve
+explicit JSON/SVG/PDF requests and distinguish a text-only PDF from an inline-only
+answer. Integration tests inject unsolicited PDF/SVG/JSON events and confirm no
+files are delivered on these explanatory/no-file turns. This is bounded intent
+recognition, not a guarantee of understanding every possible phrasing.

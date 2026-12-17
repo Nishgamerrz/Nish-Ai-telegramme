@@ -2,7 +2,9 @@
 export function telegramOutputPolicy(request,{recentPdfDelivered=false}={}){
  const text=String(request||'').trim().replace(/\bpdff+\b/gi,'pdf').replace(/\bpagess+\b/gi,'pages').replace(/\bfilee+\b/gi,'file').replace(/\bgivee+\b/gi,'give');
  const noPdf=/\b(?:no\s+pdfs?|not\s+(?:an?\s+)?pdfs?|without\s+(?:a\s+)?pdfs?|(?:do\s+not|don't|dont|never)\s+(?:create|make|generate|send|attach|export)(?:\s+\w+){0,4}\s+pdfs?)\b/i.test(text);
- const instructional=/^(?:please\s+)?(?:how|why|what|explain|read|summarize|summarise|analyse|analyze)\b/i.test(text);
+ const noFiles=/\b(?:no|without)\s+(?:any\s+)?(?:files?|attachments?|downloads?)\b|\b(?:answer|reply)\s+(?:in\s+)?(?:plain\s+)?text\s+only\b|\binline\s+only\b|\b(?:do not|don't|dont|never)\s+(?:create|make|generate|send|attach|export)\s+(?:(?:any|a|the)\s+)?(?:files?|attachments?|downloads?)\b/i.test(text);
+ const question=text.replace(/^(?:(?:hello+|hi+|hey+|bro+[ro]*)[,!\s]+)+/i,'');
+ const instructional=/^(?:please\s+)?(?:how|why|what|explain|read|summarize|summarise|analyse|analyze|tell me (?:how|why|what))\b/i.test(question);
  const explicit=/\bpdfs?\b/i.test(text)&&!instructional&&(
   /\b(?:create|make|generate|prepare|write|export|convert|save|give me|design|build|improve|redesign|restyle|update|edit|enhance|revise|polish)\b[\s\S]{0,400}\bpdfs?\b/i.test(text)||
   /\bpdfs?\b[\s\S]{0,120}\b(?:improve|redesign|restyle|update|edit|enhance|revise|polish|cooler|better)\b/i.test(text)||
@@ -11,11 +13,11 @@ export function telegramOutputPolicy(request,{recentPdfDelivered=false}={}){
  // Only application-verified immediate delivery can authorize a referential layout edit.
  const editFollowup=recentPdfDelivered&&!instructional&&/^(?:(?:please|bro+[ro]*)[,!\s]+)*(?:(?:make|improve|redesign|restyle|update|edit|enhance|revise|polish)\s+(?:it|that|this|the layout|its layout)\b|(?:improve|redesign|restyle|polish)\s+(?:the\s+)?(?:layout|design)\b)/i.test(text)&&!/\b(?:explain|how|why|instead|text only|inline|no files?)\b/i.test(text);
  const designEdit=editFollowup&&(!/\bmake\b/i.test(text)||/\b(?:better|cooler|readable|professional|layout|design|colour|color|spacing|font|beautiful|polished|cleaner|larger|smaller)\b/i.test(text));
- const pdf=!noPdf&&!isCapabilitiesRequest(text)&&(explicit||designEdit);
+ const pdf=!noFiles&&!noPdf&&!isCapabilitiesRequest(text)&&(explicit||designEdit);
  const multiple=pdf&&/\b(?:multiple|several|separate|two|three|four|[2-4])\s+(?:\w+\s+){0,3}(?:pdfs|documents|files)\b/i.test(text);
- const saved=!noPdf&&/\b(?:send|return|download|attach|open|show|give)\b[\s\S]{0,120}\b(?:file|files|document|documents|pdf|report|it|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
- const files=!isCapabilitiesRequest(text)&&/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}(?:\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b|\.[a-z][a-z0-9_-]{0,31}\b)/i.test(text);
- const offer=saved||files||/\b(?:pin|find|locate|select)\b[\s\S]{0,120}\b(?:file|files|document|pdf|report|sheet|spreadsheet|workbook|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
+ const saved=!noFiles&&!instructional&&!noPdf&&/\b(?:send|return|download|attach|open|show|give)\b[\s\S]{0,120}\b(?:file|files|document|documents|pdf|report|it|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text);
+ const files=!noFiles&&!instructional&&!isCapabilitiesRequest(text)&&/\b(?:create|make|generate|export|convert|save|draw|illustrate|render|build|write)\b[\s\S]{0,160}(?:\b(?:file|document|spreadsheet|csv|xlsx|image|picture|chart|png|svg|txt|json|yaml|html|css|script|code)\b|\.[a-z][a-z0-9_-]{0,31}\b)/i.test(text);
+ const offer=!noFiles&&(saved||files||/\b(?:pin|find|locate|select)\b[\s\S]{0,120}\b(?:file|files|document|pdf|report|sheet|spreadsheet|workbook|[a-z0-9_-]+\.[a-z0-9]{1,8})\b/i.test(text));
  const pageMatch=text.match(/\b(\d{1,2})[ -]*pages?\b/i);
  const requestedPages=pdf&&pageMatch&&Number(pageMatch[1])>=1&&Number(pageMatch[1])<=40?Number(pageMatch[1]):null;
  return {pdf,maximumPdfs:multiple?4:1,saved,files,offer,requestedPages};
