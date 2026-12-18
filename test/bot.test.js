@@ -17,6 +17,7 @@ function harness(streamChat,settings={},dependencies={}) {
     rateLimiter: createUserRateLimiter({ maxPerMinute: 20 }),
     concurrencyLimiter: createConcurrencyLimiter({ maxConcurrent: 2 }),
     botInfo: { id: 42, username: "testbot" },
+    liveDataLookup:async()=>{throw new Error('fixture: live data unavailable');},
     weatherLookup:async()=>{throw new Error('fixture: live weather unavailable');},
     ...dependencies,
     aiClient: { streamChat: async args => {
@@ -663,4 +664,30 @@ it('cancelled live weather cannot send a late reading or start an AI fallback',a
  let ready;const started=new Promise(r=>ready=r);
  const h=harness(()=>{throw new Error('no fallback after cancel');},{},{weatherLookup:async(_place,{signal})=>{ready();await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));return {place:'Delhi',temperature:99,feelsLike:99,observedAt:'fixture',source:'fixture'};}});
  try{const pending=h.update('Tell dehli temp');await started;await h.update('/cancel');await pending;assert.equal(h.calls.length,0);assert.ok(h.sent.every(text=>!/99 °C/.test(text)));}finally{h.bot.close();}
+});
+it('simple location/time/FX/AQI questions get direct source-labeled data without an AI call',async()=>{
+ const lookups=[];
+ const h=harness(()=>{throw new Error('direct data needs no AI');},{},{liveDataLookup:async call=>{lookups.push(call);return {summary:'Fixture verified result',retrievedAt:'2026-12-14T12:15:00Z',source:'https://example.test/source'};}});
+ try{
+  for(const query of ['Where is Delhi?','Time in Delhi','100 USD to INR','AQI in Delhi']){await h.update(query);assert.match(h.sent.at(-1),/Retrieved: 2026-12-14/);assert.match(h.sent.at(-1),/https:\/\/example.test\/source/);}
+  assert.equal(h.calls.length,0);assert.deepEqual(lookups.map(c=>c.name),['get_place_location','get_local_time','get_exchange_rate','get_air_quality']);
+ }finally{h.bot.close();}
+});
+it('live-data handoffs share a bounded turn quota, return evidence, and never claim failed lookups succeeded',async()=>{
+ let lookups=0;
+ const h=harness(async args=>{
+  for(let i=0;i<5;i++){
+   const result=await args.executeTool({name:'get_place_location',args:{place:'Delhi'}});
+   assert.equal(result.ok,i<4);if(result.ok)assert.equal(JSON.parse(result.content).summary,'Resolved public place');
+  }
+  return {content:'Evidence returned; fifth lookup was not started.'};
+ },{},{liveDataLookup:async()=>{lookups++;return {summary:'Resolved public place',retrievedAt:'fixture'};}});
+ try{await h.update('Compare several public places');assert.equal(lookups,4);assert.match(h.edits.at(-1),/fifth lookup/);}finally{h.bot.close();}
+});
+it('live-data source failure can fall back honestly; cancellation blocks late direct data',async()=>{
+ const failed=harness(async args=>{assert.match(args.messages.at(-1).content,/No current value is verified/);return {content:'The current value could not be verified.'};});
+ try{await failed.update('AQI in Delhi');assert.equal(failed.calls.length,1);assert.match(failed.edits.at(-1),/could not be verified/);}finally{failed.bot.close();}
+ let ready;const started=new Promise(r=>ready=r);
+ const cancelled=harness(()=>{throw new Error('no AI after cancellation');},{},{liveDataLookup:async(_call,{signal})=>{ready();await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));return {summary:'LATE RESULT',retrievedAt:'fixture'};}});
+ try{const pending=cancelled.update('Where is Delhi');await started;await cancelled.update('/cancel');await pending;assert.equal(cancelled.calls.length,0);assert.ok(cancelled.sent.every(t=>!/LATE RESULT/.test(t)));}finally{cancelled.bot.close();}
 });

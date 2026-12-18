@@ -767,3 +767,28 @@ response and a four-second deadline per request. Location queries are disclosed
 to Open-Meteo. Failure can fall back to existing AI/search; forecasts, compound
 requests and arbitrary live facts are not handled by this narrow route. Service
 availability and production access are not guaranteed.
+
+### Additional public live-data lookups
+The Telegram client supports these bounded direct questions and client handoffs:
+
+| Example | Client tool | Meaning |
+| --- | --- | --- |
+| `Where is Delhi?` / `Coordinates of Delhi` | `get_place_location({place})` | Open-Meteo's top-ranked public place coordinates and timezone, not device GPS or tracking |
+| `Time in Delhi` | `get_local_time({place})` or `get_local_time({timezone})` | Server clock plus IANA timezone rules; place variant uses geocoding |
+| `100 USD to INR` | `get_exchange_rate({from,to,amount?})` | Frankfurter latest published reference rate, dated; not a live market quote or bank offer |
+| `AQI in Delhi` | `get_air_quality({place})` | Open-Meteo/CAMS model US AQI, PM2.5 and PM10 with conditions time; not a monitoring-station reading |
+| `Tell Delhi temp` | `get_current_weather({place})` (also direct routing) | Existing current model weather with conditions time |
+
+Direct routing is deliberately narrow: compound requests, uploads and document
+creation remain on the normal AI path. Tool handoffs share a four-lookup turn
+quota and existing three-read concurrency bound. External requests use fixed
+HTTPS endpoints, public-DNS pinning, no redirects/downloads, four-second deadlines
+and 32 KiB responses. No new credentials are required. Place queries are disclosed
+to Open-Meteo, currency pairs to Frankfurter. Source fields and timestamps are
+returned; air/weather data older than two hours and FX dates older than seven days
+(or in the future) are rejected. Daily FX dates can lag weekends/holidays and are
+always shown. Unsupported currency pairs, unavailable endpoints and invalid data
+fail honestly and may fall back to existing AI/public search. No provider uptime
+or production reachability is guaranteed. Geocoding is reference data, not a
+real-time position feed. Unknown real-time topics still require suitable sources;
+there is no universal stocks/trains/traffic/flight/sports integration.

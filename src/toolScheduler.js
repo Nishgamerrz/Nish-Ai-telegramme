@@ -1,6 +1,7 @@
+import {LIVE_DATA_TOOLS} from './liveData.js';
 // Only explicit independent read operations may overlap. Mutations and artifact
 // production are barriers so workspace dependencies and PDF page order stay intact.
-const READ_ONLY=new Set(['search_web','run_curl','fetch_url_markdown','deep_scrape','read_workspace_file','inspect_workspace_tree','recall_chat_memory','search_database_files']);
+const READ_ONLY=new Set([...LIVE_DATA_TOOLS,'search_web','run_curl','fetch_url_markdown','deep_scrape','read_workspace_file','inspect_workspace_tree','recall_chat_memory','search_database_files']);
 export async function runToolCalls(calls,execute,{signal}={}){
  const results=[];
  for(let i=0;i<calls.length;){
