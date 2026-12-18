@@ -275,3 +275,14 @@ Tests simulate changing CPU pressure and verify five real PDF pages, initial
 pressure rejection, slot release and one failure notice. Original production SVGs
 were not supplied, so this is a reproduced defect, not proof of that incident's
 specific cause. Full suite: 248 passed, 0 failed, 0 skipped; lint/build passed.
+
+## Direct current weather
+Added client-owned geocoding/current weather so simple temperature requests do
+not depend on a successful upstream search/tool handoff. Strict narrow request
+routing (including dehli typo and tempp follow-up), scoped five-minute location
+context, bounded fixed-host HTTPS, current units/time/range validation, explicit
+model-condition provenance and cancellation/no-late-send tests. Failed lookup
+falls back without inventing data. Existing document and complex-query paths
+remain unchanged. No production access verified: sandbox outbound policy excludes
+Open-Meteo. The reported PDF cancellation was inspected but not reproduced; no
+claim of fixing its cause is made. No upstream API or website edits.

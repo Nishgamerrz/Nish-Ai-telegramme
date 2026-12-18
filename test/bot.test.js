@@ -17,6 +17,7 @@ function harness(streamChat,settings={},dependencies={}) {
     rateLimiter: createUserRateLimiter({ maxPerMinute: 20 }),
     concurrencyLimiter: createConcurrencyLimiter({ maxConcurrent: 2 }),
     botInfo: { id: 42, username: "testbot" },
+    weatherLookup:async()=>{throw new Error('fixture: live weather unavailable');},
     ...dependencies,
     aiClient: { streamChat: async args => {
       calls.push(args);
@@ -649,4 +650,17 @@ it('a failed full PDF assembly emits one failure notice, not repeated page conve
  },{},{resourceBudget:{check:()=>({allowed:true})}});
  try{await h.update('Can u create an pdf about trees 5 pages good gui');assert.equal(h.documents.length,0);assert.equal(checks,1);assert.match(h.edits.at(-1),/No file delivery is confirmed/);assert.equal(h.sent.filter(t=>/Some returned files/.test(t)).length,0);}
  finally{resourceBudget.check=original;h.bot.close();}
+});
+it('Delhi temperature and short scoped followups use actual client weather evidence without needing AI search',async()=>{
+ const places=[];const h=harness(()=>{throw new Error('AI should not be required');},{},{weatherLookup:async place=>{places.push(place);return {place:'Delhi, India',temperature:21,feelsLike:20,observedAt:'2026-12-14T12:00:00Z',source:'https://api.open-meteo.com/v1/forecast?fixture=1'};}});
+ try{
+  await h.update('Tell dehli temp');assert.equal(h.calls.length,0);assert.match(h.sent.at(-1),/21 °C/);assert.match(h.sent.at(-1),/model conditions/);
+  await h.update('Broo tell tempp');assert.deepEqual(places,['Delhi','Delhi']);
+  await h.update('Broo tell tempp',{from:{id:12}});assert.equal(places.length,2);
+ }finally{h.bot.close();}
+});
+it('cancelled live weather cannot send a late reading or start an AI fallback',async()=>{
+ let ready;const started=new Promise(r=>ready=r);
+ const h=harness(()=>{throw new Error('no fallback after cancel');},{},{weatherLookup:async(_place,{signal})=>{ready();await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));return {place:'Delhi',temperature:99,feelsLike:99,observedAt:'fixture',source:'fixture'};}});
+ try{const pending=h.update('Tell dehli temp');await started;await h.update('/cancel');await pending;assert.equal(h.calls.length,0);assert.ok(h.sent.every(text=>!/99 °C/.test(text)));}finally{h.bot.close();}
 });
