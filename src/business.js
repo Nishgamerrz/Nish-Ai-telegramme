@@ -239,6 +239,11 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
     },
     getRequest(message){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope))return null;return db.prepare('SELECT prompt,partial,state FROM chat_requests WHERE scope=?').get(scope)||null;},
     async saveRequest(message,prompt,partial,state){const scope=`${message.chat.id}:${message.from.id}`;if(!auth.authenticated(scope)||!['pending','interrupted','completed'].includes(state))return;chatHistory.save(scope,redact(prompt),redact(partial),state);db.prepare('INSERT OR REPLACE INTO chat_requests VALUES(?,?,?,?,?)').run(scope,redact(prompt).slice(0,4000),redact(partial).slice(-1500),state,now());await flush();},
+    historyPage(message,page=1){
+      const scope=`${message.chat.id}:${message.from.id}`;
+      if(!auth.authenticated(scope))throw new Error('Unlock required');
+      return {...chatHistory.page(scope,page),temporary:storage.mode==='memory'};
+    },
     recall(message,options={}){
       if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['query','limit'].includes(k)))throw new Error('Unsupported memory arguments');
       const {query='',limit=12}=options;
@@ -247,7 +252,7 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
       if(typeof query!=='string'||query.length>200||!Number.isInteger(limit)||limit<1||limit>20)throw new Error('Memory query limit');
       const rows=db.prepare("SELECT body FROM records WHERE scope=? AND kind IN ('memory','conversation') AND instr(lower(body),lower(?))>0 ORDER BY id DESC LIMIT ?").all(scope,query,limit).reverse();
       const request=db.prepare('SELECT prompt,partial,state FROM chat_requests WHERE scope=?').get(scope);
-      const result={latestRequest:request?{...request,prompt:request.prompt.slice(0,400),partial:request.partial.slice(0,400)}:null,records:rows.map(r=>r.body.slice(0,500)).slice(0,4),chat:chatHistory.search(scope,query,Math.min(limit,2)),bounded:true};
+      const result={latestRequest:request?{...request,prompt:request.prompt.slice(0,400),partial:request.partial.slice(0,400)}:null,records:rows.map(r=>r.body.slice(0,500)).slice(0,4),chat:chatHistory.search(scope,query,limit),bounded:true,archive:chatHistory.page(scope,1).total};
       while(JSON.stringify(result).length>7000){if(result.records.length)result.records.shift();else if(result.chat.length)result.chat.pop();else break;}
       return JSON.stringify(result);
     },
@@ -365,6 +370,9 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
     async saveTurn(message,prompt,answer){
       const scope=`${message.chat.id}:${message.from.id}`;
       if(!auth.authenticated(scope))return;
+      // Archive completion is independent of the smaller business-note quota.
+      chatHistory.save(scope,redact(prompt),redact(answer),'completed');
+      await flush();
       if(db.prepare('SELECT count(*) n FROM records WHERE scope=?').get(scope).n>=100||db.prepare('SELECT count(*) n FROM records').get().n>=2000){if(storage.mode==='memory')throw new Error('Temporary memory only');return;}
       add(scope,'conversation',`User: ${prompt.slice(0,650)}\nAssistant: ${answer.slice(0,800)}`);
       db.prepare("UPDATE records SET expires=? WHERE scope=? AND kind='conversation'").run(8640000000000000,scope);

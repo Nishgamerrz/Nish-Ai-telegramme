@@ -313,3 +313,19 @@ citation/link deletion from documents or all chat output. Added direct recogniti
 for “Can you give the location for dehli”. Existing short weather followups still
 require a successful, scoped recent weather place; no default city is invented.
 No provider availability, PDF, API or website changes are claimed.
+
+## Cross-topic retained-message recall
+Fixed ordinary saveTurn not completing chat_history, independent of the smaller
+business records quota. Expanded model recall beyond its hard-coded two archived
+turns (still bounded by the existing output limit). Added authenticated paged
+user-message archive retrieval and deterministic natural recall routing, plus
+bounded redacted RAM prompts for setups without accessible archive. Cross-topic
+requests and direct live-data questions no longer disappear from explicit session
+recall when the model's execution-context cache is replaced. Recall runs without
+model reconstruction, marks pagination/excerpts/limits, preserves auth/scope and
+never replays historical actions. Temporary history expires and clear/forget are
+covered. Existing durable quotas remain; never-saved Telegram history cannot be
+backfilled. Tests: ordinary completion without a second saveRequest, saved history
+restart, user isolation, paging across standalone/direct-weather turns, no file or
+tool execution, temporary expiry/deletion. Full suite 270 passed, 0 failed, 0 skipped;
+lint/build passed. No live storage/Telegram, upstream API or website changes.

@@ -13,6 +13,12 @@ export function createChatHistory({db,now}){
    if(own.n>=250||all.n>=1000||own.bytes+bytes>512*1024||all.bytes+bytes>2*1024*1024)throw new Error('Chat archive quota; delete saved history to free space');
    db.prepare('INSERT OR REPLACE INTO chat_history VALUES(?,?,?,?,?,?)').run(id,scope,prompt,answer,state,now());
   },
+  page(scope,page=1){
+   if(!Number.isInteger(page)||page<1||page>999)throw new Error('Invalid archive page');
+   const total=db.prepare('SELECT count(*) n FROM chat_history WHERE scope=?').get(scope).n;
+   const rows=db.prepare('SELECT prompt,state FROM chat_history WHERE scope=? ORDER BY id ASC LIMIT 10 OFFSET ?').all(scope,(page-1)*10);
+   return {rows,total,hasMore:total>page*10};
+  },
   recent(scope){return db.prepare("SELECT prompt,answer FROM chat_history WHERE scope=? AND state='completed' ORDER BY id DESC LIMIT 3").all(scope).reverse().map(r=>`User: ${r.prompt}\nAssistant: ${r.answer}`).join('\n').slice(-3000);},
   search(scope,query,limit){return db.prepare('SELECT prompt,answer,state FROM chat_history WHERE scope=? AND (instr(lower(prompt),lower(?))>0 OR instr(lower(answer),lower(?))>0) ORDER BY id DESC LIMIT ?').all(scope,query,query,limit).map(r=>({prompt:r.prompt.slice(0,1000),answer:r.answer.slice(0,1500),state:r.state}));},
   forget(scope){db.prepare('DELETE FROM chat_history WHERE scope=?').run(scope);},

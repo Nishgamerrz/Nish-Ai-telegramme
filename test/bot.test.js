@@ -701,3 +701,19 @@ it('explicit source requests and unrelated answers are not subject to live-sourc
   for(const text of ['Tell Delhi temp with sources','Can you tell about Nish Productions']){await h.update(text);assert.match(h.edits.at(-1),/https:\/\/example.test\/page/);assert.match(h.edits.at(-1),/Source: Example/);}
  }finally{h.bot.close();}
 });
+it('all retained standalone topics and direct weather prompts appear in paged recall without another AI call',async()=>{
+ const h=harness(async()=>({content:'Answered'}),{},{weatherLookup:async()=>({place:'Delhi',temperature:18,feelsLike:17,observedAt:'fixture',source:'fixture'})});
+ try{
+  await h.update('Tell dehli temp');await h.update('Can you tell about Nish Productions');
+  for(let i=0;i<10;i++)await h.update(`What is topic number ${i}?`);
+  const calls=h.calls.length;await h.update('What did I said in this chat tell everything');
+  assert.equal(h.calls.length,calls);const listed=h.sent.join('\n');assert.match(listed,/Tell dehli temp/);assert.match(listed,/Can you tell about Nish Productions/);assert.match(listed,/12 retained turns/);assert.match(listed,/Show chat history page 2/);
+  await h.update('Show chat history page 2');assert.match(h.sent.at(-1),/topic number 9/);
+  await h.update('What did I say in this chat?',{from:{id:12}});assert.match(h.sent.at(-1),/0 retained turns/);assert.doesNotMatch(h.sent.at(-1),/Nish Productions/);
+  await h.update('/clear');await h.update('What did I say in this chat?');assert.match(h.sent.at(-1),/0 retained turns/);
+ }finally{h.bot.close();}
+});
+it('explicit recall prefers authorized saved archive and does not replay archived requests as tools',async()=>{
+ const h=harness(()=>{throw new Error('no model execution for recall');},{},{business:{handle:async()=>false,historyPage:(_message,page)=>({rows:page===1?[{prompt:'Create a PDF about trees',state:'completed'}]:[],total:1,hasMore:false,temporary:false})}});
+ try{await h.update('What did I say in this chat?');assert.match(h.sent.at(-1),/Create a PDF about trees/);assert.match(h.sent.at(-1),/Authorized saved archive/);assert.equal(h.calls.length,0);assert.equal(h.documents.length,0);}finally{h.bot.close();}
+});
