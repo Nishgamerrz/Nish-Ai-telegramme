@@ -137,8 +137,13 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
         else db.prepare('UPDATE records SET due=?,attempts=attempts+1 WHERE id=?').run(now()+300000,r.id);
       }
       if(closed||Number(get('sleepUntil') || 0)>now()||Number(get('nextCheck')||0)>now())return;
-      set('nextCheck',now()+interval*60000);
       const imageJob=db.prepare("SELECT * FROM records WHERE kind='imagejob' ORDER BY id LIMIT 1").get();
+      const schedules=workflows.schedules();
+      const watchers=db.prepare("SELECT * FROM records WHERE kind='watch' LIMIT 20").all();
+      // The timer reads only in-process SQLite. Do not checkpoint an empty
+      // nextCheck heartbeat to remote storage and repeatedly wake sleeping DBs.
+      if(!imageJob&&!schedules.length&&!(watchers.length&&urls.length))return;
+      set('nextCheck',now()+interval*60000);
       if(imageJob&&media?.generate){
         const id=`image:${imageJob.id}`;
         if(!db.prepare('SELECT 1 FROM job_receipts WHERE id=?').get(id)){
@@ -157,9 +162,8 @@ export async function createBusiness({env,telegram,reader,providers,media,now=Da
         db.prepare('DELETE FROM records WHERE id=?').run(imageJob.id);
       }
       const localDay=new Intl.DateTimeFormat('en-CA',{timeZone:workflows.zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now()));
-      for(const schedule of workflows.schedules())await deliver(`report:${localDay}:${schedule.scope}`,schedule.scope,workflows.report(schedule.scope),controller.signal);
+      for(const schedule of schedules)await deliver(`report:${localDay}:${schedule.scope}`,schedule.scope,workflows.report(schedule.scope),controller.signal);
       // Watchers opt in from their own authenticated private chat. No IDs in env.
-      const watchers=db.prepare("SELECT * FROM records WHERE kind='watch' LIMIT 20").all();
       if(!watchers.length)return;
       for(let i=0;i<urls.length;i++){
         if(controller.signal.aborted||closed)break;

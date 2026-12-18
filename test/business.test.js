@@ -265,3 +265,8 @@ test('ordinary saveTurn completes full archive without an extra saveRequest call
   await app.handle({message:msg(1),command:'forget',args:'',text:'/forget',send:async()=>{}});assert.equal(app.historyPage(msg(1)).total,0);
  }finally{await app?.close();}
 }));
+test('idle reminder ticks do not checkpoint empty nextCheck heartbeats to remote-capable storage',async()=>fixture(async path=>{
+ const {createTieredStorage}=await import('../src/tieredStorage.js');let now=1000,saves=0;
+ const app=await createBusiness({env:{BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'separate'},telegram:{},now:()=>now,storageFactory:async options=>{const storage=await createTieredStorage(options);return new Proxy(storage,{get(target,key){if(key==='save')return async(...args)=>{saves++;return target.save(...args);};return target[key];}});}});
+ try{await app.tick();const baseline=saves;for(let i=0;i<10;i++){now+=30*60000;await app.tick();}assert.equal(saves,baseline);}finally{await app.close();}
+}));
