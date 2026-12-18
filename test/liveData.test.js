@@ -33,3 +33,13 @@ test('invalid args, stale/non-finite data, private endpoint injection and cancel
  await assert.rejects(()=>lookupLiveData({name:'get_place_location',args:{place:'Delhi'}},{get:reader([{results:[{...geo.results[0],latitude:999}]}]),now}));
  const controller=new AbortController();controller.abort();let count=0;await assert.rejects(()=>lookupLiveData({name:'get_place_location',args:{place:'Delhi'}},{signal:controller.signal,get:async()=>{count++;return '{}';},now}));assert.equal(count,0);
 });
+test('live presentation hides source links but internal evidence and honest limitations remain',async()=>{
+ const {withoutLiveSources}=await import('../src/liveData.js');
+ assert.equal(parseLiveDataRequest('Can you give the location for dehli').name,'get_place_location');
+ for(const call of [{name:'get_place_location',args:{place:'Delhi'}},{name:'get_local_time',args:{place:'Delhi'}},{name:'get_air_quality',args:{place:'Delhi'}},{name:'get_exchange_rate',args:{from:'USD',to:'INR'}}]){
+  const result=await lookupLiveData(call,{get:reader(call.name==='get_exchange_rate'?[rate]:call.name==='get_air_quality'?[geo,aq]:[geo]),now});
+  assert.match(result.source,/^https:/);assert.doesNotMatch(formatLiveData(result),/Source:|https?:|Open-Meteo|Frankfurter|CAMS/);assert.match(formatLiveData(result,{includeSource:true}),/Source: https:/);
+ }
+ const filtered=withoutLiveSources('Delhi: 18 °C. Model estimate.\nSource: Provider — https://example.org\nRead [details](https://example.org/page).\nhttps://example.org/raw');
+ assert.match(filtered,/18 °C.*Model estimate/);assert.doesNotMatch(filtered,/Source:|https?:/);
+});

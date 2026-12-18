@@ -665,11 +665,11 @@ it('cancelled live weather cannot send a late reading or start an AI fallback',a
  const h=harness(()=>{throw new Error('no fallback after cancel');},{},{weatherLookup:async(_place,{signal})=>{ready();await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));return {place:'Delhi',temperature:99,feelsLike:99,observedAt:'fixture',source:'fixture'};}});
  try{const pending=h.update('Tell dehli temp');await started;await h.update('/cancel');await pending;assert.equal(h.calls.length,0);assert.ok(h.sent.every(text=>!/99 °C/.test(text)));}finally{h.bot.close();}
 });
-it('simple location/time/FX/AQI questions get direct source-labeled data without an AI call',async()=>{
+it('simple location/time/FX/AQI questions omit source links while retaining retrieval times',async()=>{
  const lookups=[];
  const h=harness(()=>{throw new Error('direct data needs no AI');},{},{liveDataLookup:async call=>{lookups.push(call);return {summary:'Fixture verified result',retrievedAt:'2026-12-14T12:15:00Z',source:'https://example.test/source'};}});
  try{
-  for(const query of ['Where is Delhi?','Time in Delhi','100 USD to INR','AQI in Delhi']){await h.update(query);assert.match(h.sent.at(-1),/Retrieved: 2026-12-14/);assert.match(h.sent.at(-1),/https:\/\/example.test\/source/);}
+  for(const query of ['Where is Delhi?','Time in Delhi','100 USD to INR','AQI in Delhi']){await h.update(query);assert.match(h.sent.at(-1),/Retrieved: 2026-12-14/);assert.doesNotMatch(h.sent.at(-1),/https?:|Source:/);}
   assert.equal(h.calls.length,0);assert.deepEqual(lookups.map(c=>c.name),['get_place_location','get_local_time','get_exchange_rate','get_air_quality']);
  }finally{h.bot.close();}
 });
@@ -690,4 +690,14 @@ it('live-data source failure can fall back honestly; cancellation blocks late di
  let ready;const started=new Promise(r=>ready=r);
  const cancelled=harness(()=>{throw new Error('no AI after cancellation');},{},{liveDataLookup:async(_call,{signal})=>{ready();await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));return {summary:'LATE RESULT',retrievedAt:'fixture'};}});
  try{const pending=cancelled.update('Where is Delhi');await started;await cancelled.update('/cancel');await pending;assert.equal(cancelled.calls.length,0);assert.ok(cancelled.sent.every(t=>!/LATE RESULT/.test(t)));}finally{cancelled.bot.close();}
+});
+it('recognized weather fallback suppresses source labels/links but keeps values and uncertainty',async()=>{
+ const h=harness(async()=>({content:'Delhi: 18 °C. Model estimate, not a station measurement.\nSource: Provider https://example.test/reading'}));
+ try{await h.update('Tell dehli temp');assert.match(h.edits.at(-1),/18 °C/);assert.match(h.edits.at(-1),/Model estimate/);assert.doesNotMatch(h.edits.at(-1),/Source:|https?:/);}finally{h.bot.close();}
+});
+it('explicit source requests and unrelated answers are not subject to live-source filtering',async()=>{
+ const h=harness(async()=>({content:'Evidence link: https://example.test/page\nSource: Example'}));
+ try{
+  for(const text of ['Tell Delhi temp with sources','Can you tell about Nish Productions']){await h.update(text);assert.match(h.edits.at(-1),/https:\/\/example.test\/page/);assert.match(h.edits.at(-1),/Source: Example/);}
+ }finally{h.bot.close();}
 });

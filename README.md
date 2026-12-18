@@ -792,3 +792,14 @@ fail honestly and may fall back to existing AI/public search. No provider uptime
 or production reachability is guaranteed. Geocoding is reference data, not a
 real-time position feed. Unknown real-time topics still require suitable sources;
 there is no universal stocks/trains/traffic/flight/sports integration.
+
+### Compact live-data presentation
+Weather, location, time, air-quality and FX replies now omit source/provider labels
+and source links by default. Values, conditions/publication/retrieval times and
+model/reference-rate limitations remain visible; validation and internal source
+evidence are unchanged. This presentation policy supersedes the visible-source
+wording in the earlier live-data sections. Explicit requests for sources/links
+can use the normal AI/tool path with source evidence retained. Only recognized
+live-data fallback replies have source lines/URLs filtered; unrelated answers,
+web-search results and generated files are not globally stripped of links.
+`Can you give the location for dehli` is also recognized as a direct place lookup.
