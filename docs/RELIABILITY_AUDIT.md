@@ -260,3 +260,18 @@ throwing mutations may already have executed. Private exception details are not
 included in tool results. This is failure containment, not a guarantee that
 external tools/providers succeed, nor an automatic alternate-provider search.
 Validation: full suite 246 passed, 0 failed, 0 skipped; lint/build passed.
+
+## Multipage PDF media admission
+Reproduced a five-page assembly failure when the resource admission sampler allows
+the document initially but reports CPU pressure after its first rasterization.
+Previously each page re-entered admission; now the bounded 2–12-page assembly
+holds one process-wide media slot, renders sequentially and releases it on exit.
+Initial resource checks, SVG validation, pixel/time/byte/page limits and between-
+page cancellation remain. No guarantee of OOM prevention or visual quality is
+implied. A failed complete-set assembly no longer retries each SVG as an invalid
+single-page substitute, and total delivery failure emits one notice instead of a
+second generic skipped-artifacts message. Genuine PDF fallback is still checked.
+Tests simulate changing CPU pressure and verify five real PDF pages, initial
+pressure rejection, slot release and one failure notice. Original production SVGs
+were not supplied, so this is a reproduced defect, not proof of that incident's
+specific cause. Full suite: 248 passed, 0 failed, 0 skipped; lint/build passed.

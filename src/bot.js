@@ -456,13 +456,13 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const visibleContent=outputPolicy.pdf?redact(result.content):inlineReplyWithoutPdfClaims(redact(result.content),requestPrompt);
             let answer = `Thought for ${duration}\n\n${visibleContent || (artifacts.length ? "Created files attached below." : "No text response returned.")}`;
             const svgPages=artifacts.filter(file=>file.mediaType==='image/svg+xml');
-            let assembledPages=false;
+            let assembledPages=false,assemblyFailed=false;
             if(outputPolicy.pdf&&outputPolicy.requestedPages>1&&svgPages.length===outputPolicy.requestedPages&&svgPages.length<=12){
               try{
                 const assembled=await assembleSvgPdf(svgPages,{filename:svgPages[0].filename.replace(/\.svg$/i,'_assembled.pdf'),signal:turnController.signal});
                 for(const file of artifacts)file.buffer.fill(0);
                 artifacts.length=0;artifacts.push(assembled);assembledPages=true;
-              }catch{skippedArtifacts=true;}
+              }catch{skippedArtifacts=true;assemblyFailed=true;}
             }
             // Prefer the AI's custom SVG canvas over a parallel templated PDF export.
             const customSvg=outputPolicy.pdf&&(!outputPolicy.requestedPages||outputPolicy.requestedPages===1)&&outputPolicy.maximumPdfs===1&&artifacts.some(f=>f.mediaType==='image/svg+xml');
@@ -470,6 +470,8 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const deliveredHashes=new Set(),sourceHashes=new Set();let pageCountMismatch=false;let deliveredPdfs=savedPdfDeliveries;const deliveredNames=[...savedDeliveryNames];
             for (const file of artifacts) {
               try {
+                // A failed complete-set assembly must not rasterize every page again as partial PDFs.
+                if(assemblyFailed&&file.mediaType==='image/svg+xml')continue;
                 const sourceHash=createHash('sha256').update(file.buffer).digest('hex');if(sourceHashes.has(sourceHash))continue;
                 if(outputPolicy.pdf&&(file.mediaType==='application/pdf'||file.mediaType==='image/svg+xml')&&deliveredPdfs>=outputPolicy.maximumPdfs)continue;
                 const output=await rasterizeArtifact(file,{pdf:outputPolicy.pdf});
@@ -509,7 +511,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               const linked=business.savedFiles.list(message).filter(file=>(!/\.pdf$/i.test(file.filename)||outputPolicy.pdf||outputPolicy.saved)&&answer.toLowerCase().includes(file.filename.toLowerCase()));
               if(linked.length)await send('Open a saved file:',{reply_markup:fileButtons(linked)});
             }
-            if (skippedArtifacts) await send("Some returned files could not be delivered: unsupported type, invalid content, duplicate name or output size/count limit. No file was sent for those outputs.");
+            if (skippedArtifacts&&deliveredNames.length) await send("Some returned files could not be delivered: unsupported type, invalid content, duplicate name or output size/count limit. No file was sent for those outputs.");
             if (stopped||turnController.signal.aborted) return;
             if(business){try{await business.saveTurn(message,redact(text),redact(answer));}catch{await send('Reply delivered, but durable memory could not be saved (quota/storage limit).');}}
             try{await business?.saveRequest?.(message,requestPrompt,redact(answer),fileDeliveryFailed?'interrupted':'completed');}catch{await send('Reply delivered, but its recovery checkpoint was not saved durably.');}
