@@ -238,3 +238,15 @@ and transport query opt-in/host/private-DNS rejection. External search access wa
 not verified (sandbox outbound policy excludes the endpoint); fixtures do not
 prove service availability. Upstream must still request a client handoff; this
 patch does not change upstream tool definitions or override server-owned calls.
+
+## Telegram repeated-reply failure follow-up
+Removed the unconditional 15-second per-chat lockout following network/stream
+errors. A transient failed turn no longer prevents a new unrelated request.
+Explicit upstream Retry-After delays for 429/503 remain enforced (bounded to one
+hour), and stream recovery must not bypass a requested delay. Existing active
+turn, rate and resource admission controls remain. Explicit read-only public
+search and distance questions may reconnect once before any output/tool evidence;
+vague retries and file/mutation requests remain non-replayable. No upstream/API,
+website or deployment changes were made. These client fixes cannot restore a
+server-owned browser or make an unavailable provider succeed. Tests use fixtures,
+not live Telegram/provider traffic.

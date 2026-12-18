@@ -122,7 +122,7 @@ export async function withStreamRecovery(task,{signal,idleMs=45000,totalMs=90000
    activity();
    try{return await withReplyDeadline(innerSignal=>task(innerSignal,activity,()=>{observed=true;}),totalMs,{signal:combined});}
    catch(error){
-    if(attempt||!retrySafe||observed||outerSignal.aborted||!['TIMEOUT','NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(error?.code)){if(attempt&&error?.code==='TIMEOUT'&&!outerSignal.aborted)throw new NishAiError("I couldn't finish the reply after reconnecting. Please send it again shortly.",{code:'TIMEOUT'});throw error;}
+    if(attempt||!retrySafe||observed||outerSignal.aborted||error?.retryAfterSeconds>0||!['TIMEOUT','NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(error?.code)){if(attempt&&error?.code==='TIMEOUT'&&!outerSignal.aborted)throw new NishAiError("I couldn't finish the reply after reconnecting. Please send it again shortly.",{code:'TIMEOUT'});throw error;}
     controller.abort();await onRetry?.();
    }finally{clearTimeout(timer);controller.abort();}
   }
@@ -131,7 +131,7 @@ export async function withStreamRecovery(task,{signal,idleMs=45000,totalMs=90000
 // One bounded budget for both the complete Telegram turn and stream recovery.
 export const replyTimeoutMs=config=>Number.isFinite(config?.requestTotalTimeoutMs)&&config.requestTotalTimeoutMs>0?Math.min(config.requestTotalTimeoutMs,300000):180000;
 export const isCurrentWeatherRequest=text=>/\b(?:temp|temperature|weather)\b/i.test(String(text))&&!/\b(?:yesterday|historical|history|last week|last year|tomorrow|forecast|convert|celsius|fahrenheit)\b/i.test(String(text))&&!/\b(?:create|make|send|save|remember|schedule|remind|delete|buy|pay|post|upload|convert)\b/i.test(String(text));
-export const safeRecoveryRequest=text=>/^(?:hi|hello|hey|what can (?:u|you) do|what are your capabilities|help me get started)[.!?\s]*$/i.test(String(text).trim())||isCapabilitiesRequest(text)||isCurrentWeatherRequest(text);
+export const safeRecoveryRequest=text=>/^(?:hi|hello|hey|what can (?:u|you) do|what are your capabilities|help me get started)[.!?\s]*$/i.test(String(text).trim())||isCapabilitiesRequest(text)||isCurrentWeatherRequest(text)||/^(?:search (?:the web |online )?for .{1,250}|(?:what is |what’s )?(?:the )?distance (?:from|between) .{1,200}|.{1,80} distance from .{1,80})[.!?\s]*$/i.test(String(text).trim());
 
 export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, business, media, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger, resourceBudget=defaultResourceBudget, now=Date.now, webSearch=searchPublicWeb,
   botInfo = { id: null, username: "" } }) {
@@ -231,7 +231,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
         if(!resourceBudget.check().allowed){await send('The service is under memory or CPU pressure. No new AI/file task was started; please retry shortly.');return;}
         const cooldown=failureCooldowns.get(key);
         if(cooldown&&cooldown.until>now()){
-          if(!cooldown.notified){cooldown.notified=true;await send(`The reply service recently failed. Please wait ${Math.ceil((cooldown.until-now())/1000)} seconds before retrying. No new AI request was started. /start and /cancel still work.`);}
+          if(!cooldown.notified){cooldown.notified=true;await send(`The reply service requested a retry delay. Please wait ${Math.ceil((cooldown.until-now())/1000)} seconds before retrying. No new AI request was started. /start and /cancel still work.`);}
           return;
         }
         if(cooldown)failureCooldowns.delete(key);
@@ -528,8 +528,8 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
           if (ownedArtifacts) { for (const file of ownedArtifacts) file.buffer.fill(0); ownedArtifacts.length = 0; activeArtifacts.delete(ownedArtifacts); }
         }
       } catch (err) {
-        if(['NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(err?.code)){
-          failureCooldowns.set(key,{until:now()+15000,notified:false});
+        if(['RATE_LIMITED','UPSTREAM_UNAVAILABLE'].includes(err?.code)&&err?.retryAfterSeconds>0){
+          failureCooldowns.set(key,{until:now()+Math.min(err.retryAfterSeconds,3600)*1000,notified:false});
           while(failureCooldowns.size>64)failureCooldowns.delete(failureCooldowns.keys().next().value);
         }
         if (business && ["RATE_LIMITED", "UPSTREAM_UNAVAILABLE", "TIMEOUT", "NETWORK_ERROR"].includes(err?.code)) business.pause();
@@ -537,7 +537,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
         if (stopped) {if(statusMessageId!==null)await telegram.editMessageText(cid,statusMessageId,'Reply stopped.').catch(()=>{});return;}
         logger?.warn("Chat request failed safely", { status: Number(err?.status) || 0 });
         const temporaryFailure=['TIMEOUT','NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(err?.code);
-        const errorText = temporaryFailure&&(err?.code!=='TIMEOUT'||isCurrentWeatherRequest(requestPrompt)) ? (isCurrentWeatherRequest(requestPrompt)?"I couldn't verify the current temperature because the live reply service is unavailable. No current reading is confirmed. Please retry shortly.":"I couldn't finish this reply because the reply service is temporarily unavailable. Please retry shortly.") : err instanceof NishAiError ? err.userMessage
+        const errorText = temporaryFailure&&!err?.retryAfterSeconds&&(err?.code!=='TIMEOUT'||isCurrentWeatherRequest(requestPrompt)) ? (isCurrentWeatherRequest(requestPrompt)?"I couldn't verify the current temperature because the live reply service is unavailable. No current reading is confirmed. Please retry shortly.":"I couldn't finish this reply because the reply service is temporarily unavailable. Please retry shortly.") : err instanceof NishAiError ? err.userMessage
           : err?.code==="QUEUE_FULL"?"The bot is busy with another reply. Please retry shortly; /cancel stops your own active reply.":"Could not complete that request. Please try again shortly.";
         if (statusMessageId !== null) {
           await telegram.editMessageText(cid, statusMessageId, errorText).catch(() => send(errorText).catch(() => {}));

@@ -322,17 +322,17 @@ it('real SSE provider-specific errors cannot bypass weather retry and plain fail
   assert.doesNotMatch(h.edits.at(-1),/Nish AI encountered|upstream|private diagnostics/);
  }finally{h.bot.close();}
 });
-it('service failure cooldown prevents repeated requests, stays scoped, and expires',async()=>{
+it('explicit server retry delay prevents early requests, stays scoped, and expires',async()=>{
  const {NishAiError}=await import('../src/nishAiClient.js');let clock=1000,fail=true;
- const h=harness(async()=>{if(fail)throw new NishAiError('failure',{code:'STREAM_ERROR'});return {content:'Recovered'};},{},{now:()=>clock});
+ const h=harness(async()=>{if(fail)throw new NishAiError('Please wait 15s',{code:'UPSTREAM_UNAVAILABLE',retryAfterSeconds:15});return {content:'Recovered'};},{},{now:()=>clock});
  try{
-  await h.update('Can you tell temp of delhi');assert.equal(h.calls.length,2);
-  assert.match(h.edits.at(-1),/No current reading is confirmed/);
+  await h.update('Can you tell temp of delhi');assert.equal(h.calls.length,1);
+  assert.match(h.edits.at(-1),/Please wait 15s/);
   await h.update('Cc');const count=h.sent.length;await h.update('Cc');await h.update('Ddd');
-  assert.equal(h.calls.length,2);assert.equal(h.sent.length,count);assert.match(h.sent.at(-1),/No new AI request was started/);
+  assert.equal(h.calls.length,1);assert.equal(h.sent.length,count);assert.match(h.sent.at(-1),/No new AI request was started/);
   await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
-  fail=false;await h.update('other user',{from:{id:12}});assert.equal(h.calls.length,3);
-  clock+=15001;await h.update('Hello');assert.equal(h.calls.length,4);assert.match(h.edits.at(-1),/Recovered/);
+  fail=false;await h.update('other user',{from:{id:12}});assert.equal(h.calls.length,2);
+  clock+=15001;await h.update('Hello');assert.equal(h.calls.length,3);assert.match(h.edits.at(-1),/Recovered/);
  }finally{h.bot.close();}
 });
 it('burst messages during an active reply produce one actionable busy notice and cancel releases the slot',async()=>{
@@ -380,17 +380,14 @@ it('file success is invisible until Telegram delivery resolves, and rejected del
   }finally{release();h.bot.close();}
  }
 });
-it('exact repeated Delhi failure sequence uses one retry, one cooldown notice, and never queues old text',async()=>{
- const {createNishAiClient}=await import('../src/nishAiClient.js');let clock=0,fetches=0;
- const client=createNishAiClient({apiUrl:'https://example.test/api/',apiToken:'fixture',fetchImpl:async()=>{fetches++;return new Response('data: {"type":"error","code":"REMOTE_UNKNOWN","message":"hidden"}\n\ndata: {"type":"done"}\n\n',{headers:{'content-type':'text/event-stream'}});}});
- const h=harness(args=>client.streamChat(args),{}, {now:()=>clock});
+it('a transient stream failure does not lock out subsequent chat or unrelated questions',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');let fail=true;
+ const h=harness(async()=>{if(fail)throw new NishAiError('unavailable',{code:'STREAM_ERROR'});return {content:'Recovered'};});
  try{
-  await h.update('Can you tell temp of Delhi');assert.equal(fetches,2);assert.match(h.edits.at(-1),/No current reading is confirmed/);
-  const before=h.sent.length;
-  for(const text of ['Cc','Cc','Cxd','Ddd','Ds','Sss','Sss','Ssszs'])await h.update(text);
-  assert.equal(fetches,2);assert.equal(h.sent.length,before+1);assert.match(h.sent.at(-1),/No new AI request was started/);
-  clock=15001;await h.update('Can you tell temp of Delhi');assert.equal(fetches,4);
-  assert.ok([...h.sent,...h.edits].every(text=>!/REMOTE_UNKNOWN|hidden|temporary upstream|Please wait for your current reply/.test(text)));
+  await h.update('Almora weather');assert.equal(h.calls.length,2);
+  fail=false;await h.update('Again search');assert.equal(h.calls.length,3);assert.match(h.edits.at(-1),/Recovered/);
+  await h.update('Moradabad distance from Delhi');assert.equal(h.calls.length,4);
+  assert.ok(h.sent.every(text=>!/No new AI request was started/.test(text)));
  }finally{h.bot.close();}
 });
 it('stale or unverified PDF delivery never authorizes a vague file-edit follow-up',async()=>{
@@ -597,7 +594,7 @@ it('a failed narration continuation does not discard a real requested Markdown a
 });
 it('failed stream with incomplete PDF artifacts still cannot deliver a partial five-page document',async()=>{
  const {NishAiError}=await import('../src/nishAiClient.js');
- const h=harness(async args=>{args.onArtifact({filename:'partial.svg',content:'<svg width="100" height="100"><text x="5" y="50">Only one page</text></svg>',mediaType:'image/svg+xml'});throw new NishAiError('failure',{code:'STREAM_ERROR'});});
+ const h=harness(async args=>{args.onArtifact({filename:'partial.svg',content:'<svg width="100" height="100"><text x="5" y="50">Only one page</text></svg>',mediaType:'image/svg+xml'});throw new NishAiError('Please wait 15s',{code:'UPSTREAM_UNAVAILABLE',retryAfterSeconds:15});});
  try{await h.update('Create a PDF about trees 5 pages');assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/did not match your requested 5 pages/);}finally{h.bot.close();}
 });
 it('bounded DOCX and XLSX client tools deliver actual validated binary documents',async()=>{
@@ -626,4 +623,20 @@ it('client-owned search_web supplies fetched evidence to chat with a three-searc
   return{content:'According to the fetched source: https://example.org/trees'};
  },{},{webSearch:async(args,{signal})=>{assert.equal(args.query,'tree biology');assert.equal(signal.aborted,false);searches++;return{untrusted:true,results:[{url:'https://example.org/trees',title:'Trees',snippet:'Evidence'}]};}});
  try{await h.update('Search the web for tree biology');assert.equal(searches,3);assert.match(h.edits.at(-1),/https:\/\/example.org\/trees/);}finally{h.bot.close();}
+});
+it('read-only search and distance queries recover once before output, but ambiguous and file requests do not',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');
+ for(const [text,expected] of [['Search the web for Almora weather',2],['Moradabad distance from Delhi',2],['Again',1],['Create a PDF about latest Delhi news',1]]){
+  const h=harness(async()=>{throw new NishAiError('unavailable',{code:'STREAM_ERROR'});});
+  try{await h.update(text);assert.equal(h.calls.length,expected,text);}finally{h.bot.close();}
+ }
+});
+it('rate-limit Retry-After is enforced without an automatic retry',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');let clock=0,fail=true;
+ const h=harness(async()=>{if(fail)throw new NishAiError('Please wait 30s before retrying.',{code:'RATE_LIMITED',status:429,retryAfterSeconds:30});return {content:'Available again'};},{},{now:()=>clock});
+ try{
+  await h.update('Almora weather');assert.equal(h.calls.length,1);assert.match(h.edits.at(-1),/30s/);
+  await h.update('Again');assert.equal(h.calls.length,1);assert.match(h.sent.at(-1),/30 seconds/);
+  clock=30001;fail=false;await h.update('Hello');assert.equal(h.calls.length,2);assert.match(h.edits.at(-1),/Available again/);
+ }finally{h.bot.close();}
 });
