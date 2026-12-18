@@ -370,3 +370,23 @@ failure backoff, disabled/logout/memory mode and off during in-flight summary.
 The local scheduler does not require Telegram activity but depends on a running
 process. Existing storage precedence/mirroring preserved; no live Neon credentials,
 deployment or database-wide queries used. No sleep/compute quota guarantee.
+
+## Complete-page generation cutoff and delivery budget
+Reproduced a stalled narration after all five accepted SVG page artifacts: file
+generation used to keep waiting for stream completion even though local assembly
+could begin. A distinct generation signal now stops that stream once the exact
+2–12-page safe SVG set is collected, without cancelling the parent delivery turn.
+Rendering/page-count checks/actual Telegram delivery still determine success;
+unsafe/missing pages do not trigger the cutoff, and user cancellation still wins.
+File generation receives total-turn time minus a bounded delivery reserve (20%,
+at most 30 seconds). No unlimited timeout increase or repeated file generation.
+Configured idle timeout is honored rather than silently clamped to 45 seconds.
+Tests cover stalled fake narration, actual handoff with no redundant continuation,
+reserved-budget native-PDF delivery and unsafe/incomplete page rejection.
+
+Explicit history recall now supplements a partial authorized saved page with
+additional known current-session prompts, labeled separately with possible overlap
+rather than inventing a deduplicated total or silently hiding RAM-only messages.
+Unrecorded old Telegram messages remain unrecoverable. Full suite 283 passed,
+0 failed, 0 skipped; lint/build pass. The production failing response/timeout cause
+cannot be identified from pasted text alone; no live deployment verified.

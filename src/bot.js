@@ -1,3 +1,4 @@
+import {validateSvg} from './svgSafety.js';
 import {createSessionRecall,recallPageNumber,formatRecallPage} from './chatRecall.js';
 import {LIVE_DATA_TOOLS,lookupLiveData,parseLiveDataRequest,formatLiveData,withoutLiveSources} from './liveData.js';
 import {weatherPlace,getCurrentWeather,formatCurrentWeather} from './currentWeather.js';
@@ -133,6 +134,8 @@ export async function withStreamRecovery(task,{signal,idleMs=45000,totalMs=90000
 }
 // One bounded budget for both the complete Telegram turn and stream recovery.
 export const replyTimeoutMs=config=>Number.isFinite(config?.requestTotalTimeoutMs)&&config.requestTotalTimeoutMs>0?Math.min(config.requestTotalTimeoutMs,300000):180000;
+// Leave part of the total turn budget for rendering, validation and sending.
+export const fileGenerationTimeoutMs=config=>{const total=replyTimeoutMs(config);return Math.max(1,total-Math.min(30000,Math.floor(total/5)));};
 export const isCurrentWeatherRequest=text=>/\b(?:temp|temperature|weather)\b/i.test(String(text).replace(/\bcurrentweather\b/gi,'current weather'))&&!/\b(?:yesterday|historical|history|last week|last year|tomorrow|forecast|convert|celsius|fahrenheit)\b/i.test(String(text))&&!/\b(?:create|make|send|save|remember|schedule|remind|delete|buy|pay|post|upload|convert)\b/i.test(String(text));
 export const safeRecoveryRequest=text=>/^(?:hi|hello|hey|what can (?:u|you) do|what are your capabilities|help me get started)[.!?\s]*$/i.test(String(text).trim())||isCapabilitiesRequest(text)||isCurrentWeatherRequest(text)||/^(?:search (?:the web |online )?for .{1,250}|(?:what is |what’s )?(?:the )?distance (?:from|between) .{1,200}|.{1,80} distance from .{1,80})[.!?\s]*$/i.test(String(text).trim());
 
@@ -237,8 +240,16 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
         if(recallPage){
           let recalled;
           try{recalled=business?.historyPage?.(message,recallPage);}catch{/* Scoped RAM remains available without granting archive access. */}
-          if(!recalled)recalled=sessionRecall.page(key,recallPage);
-          for(const chunk of chunkTelegramMessage(redact(formatRecallPage(recalled,recallPage))))await send(chunk);
+          const sessionPage=sessionRecall.page(key,recallPage);
+          let recallText;
+          if(!recalled)recallText=formatRecallPage(sessionPage,recallPage);
+          else{
+            recallText=formatRecallPage(recalled,recallPage);
+            if(sessionPage.rows.some(row=>!recalled.rows.some(saved=>saved.prompt===row.prompt))){
+              recallText+='\n\nAdditional current-session history (may overlap saved history; not a combined total):\n'+formatRecallPage(sessionPage,recallPage);
+            }
+          }
+          for(const chunk of chunkTelegramMessage(redact(recallText)))await send(chunk);
           return;
         }
         if(!resourceBudget.check().allowed){await send('The service is under memory or CPU pressure. No new AI/file task was started; please retry shortly.');return;}
@@ -456,6 +467,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             };
             let session;
             try { session = sessions?.open(config.virtualCliToken, uid, cid); } catch { /* Disabled or not authorized. */ }
+            const generationAbort=new AbortController();
             const collectArtifact=artifact=>{
                 if(replyClosed||turnController.signal.aborted)return false;
                 if (String(artifact.filename).endsWith(".design.json")) return false;
@@ -468,10 +480,17 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 if(isPdf&&(!outputPolicy.pdf||pdfCount>=outputPolicy.maximumPdfs)){file.buffer.fill(0);return false;}
                 if(isPdf)pdfCount++;
                 const svgPage=file&&outputPolicy.pdf&&outputPolicy.requestedPages>1&&file.mediaType==='image/svg+xml';
+                if(svgPage){try{validateSvg(file.buffer.toString('utf8'));}catch{file.buffer.fill(0);skippedArtifacts=true;return false;}}
                 // Tool calls often reuse page.svg; identify retransmissions by bytes, not names.
                 if(svgPage&&artifacts.some(a=>a.mediaType==='image/svg+xml'&&a.buffer.equals(file.buffer))){file.buffer.fill(0);return false;}
                 if (file && file.buffer.length <= 900000 &&artifactBytes+file.buffer.length<=3000000&&
-                    (svgPage||!artifacts.some(a => a.filename === file.filename))){artifacts.push(file);artifactBytes+=file.buffer.length;return true;}
+                    (svgPage||!artifacts.some(a => a.filename === file.filename))){
+                  artifacts.push(file);artifactBytes+=file.buffer.length;
+                  if(svgPage&&outputPolicy.requestedPages<=12&&artifacts.filter(f=>f.mediaType==='image/svg+xml').length===outputPolicy.requestedPages){
+                    generationAbort.abort(new NishAiError('The requested SVG page set has been collected.',{code:'PDF_PAGES_READY'}));
+                  }
+                  return true;
+                }
                 else { skippedArtifacts = true; file?.buffer.fill(0); }
               return false;
             };
@@ -487,15 +506,16 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               onContent: async value => { if (replyClosed||signal.aborted) return;activity();if(String(value||'').trim())markOutput();content = (outputPolicy.pdf||outputPolicy.files)?'Preparing the requested file. Delivery is not confirmed yet.':presentLive(inlineReplyWithoutPdfClaims(redact(value),requestPrompt)); partialReply=content; await preview(); },
               onToolStatus: async event => { if (replyClosed||signal.aborted) return; activity();if(event.tools?.length)markOutput(); lines = (event.tools || []).filter(t=>outputPolicy.pdf||!pdfTool(t.name)).slice(-8).map(t => formatToolStatusLine(redact(t.name), t.status)); await preview(); },
               onArtifact: artifact => {if(replyClosed||signal.aborted)return;activity();markOutput();collectArtifact(artifact);},
-            }), { signal:turnController.signal,idleMs:Math.min(config.requestIdleTimeoutMs||45000,45000),totalMs:replyTimeoutMs(config),
+            }), { signal:AbortSignal.any([turnController.signal,generationAbort.signal]),idleMs:config.requestIdleTimeoutMs||45000,totalMs:(outputPolicy.pdf||outputPolicy.files)?fileGenerationTimeoutMs(config):replyTimeoutMs(config),
               retrySafe:safeRecoveryRequest(requestPrompt)&&!message.document&&!message.photo&&!message.voice&&!message.audio&&!message.video&&!message.reply_to_message,
               onRetry:async()=>{content='Reconnecting to the AI…';lastEdit=0;await preview();content='';},
             })
               .catch(error=>{
                 // A failed narration continuation must not discard already-produced requested bytes.
                 // Rendering, page-count verification and actual delivery still happen below.
-                if(!turnController.signal.aborted&&artifacts.length&&(outputPolicy.pdf||outputPolicy.files)&&['TIMEOUT','NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(error?.code)){
-                  logger?.warn('Reply stream failed after file artifacts; validating returned files before delivery');
+                if(!turnController.signal.aborted&&artifacts.length&&(outputPolicy.pdf||outputPolicy.files)&&['PDF_PAGES_READY','TIMEOUT','NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(error?.code)){
+                  logger?.info?.('Generation ended after file artifacts; validating returned files before delivery');
+                  /* no exception details or generated content in logs */
                   return {content:''};
                 }
                 throw error;
