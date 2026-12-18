@@ -803,3 +803,25 @@ can use the normal AI/tool path with source evidence retained. Only recognized
 live-data fallback replies have source lines/URLs filtered; unrelated answers,
 web-search results and generated files are not globally stripped of links.
 `Can you give the location for dehli` is also recognized as a direct place lookup.
+
+### Retained chat recall
+`What did I say in this chat?` (including `What did I said in this chat tell
+everything`) now lists retained user-message text directly, without asking the
+model to reconstruct a transcript. `Show chat history page 2` continues the list.
+Ten turns are shown per page, in archive order; prompts over 1,800 characters are
+explicitly labeled excerpts. Commands/login credentials are not included.
+
+Authenticated saved history follows the existing local/configured-database storage
+selection and quotas: up to 250 turns / 512 KiB per scope and 1,000 turns / 2 MiB
+globally. Ordinary successful replies now complete the full archive entry even
+without a separate request-completion call; smaller business-note quotas do not
+prevent that archive update. Old pending entries are not relabeled as successes.
+No unlimited retention or recovery of previously unsaved data is promised.
+
+Without accessible saved history, recall uses explicitly labeled temporary RAM:
+up to 100 prompts / 32,000 characters per scope, 32 scopes, 15 minutes of inactivity,
+lost on restart. Prompts are redacted and scoped by both chat and sender. Accepted
+failed/direct-weather requests are retained as received prompts, not proof of
+successful actions. `/clear` clears temporary recall; authenticated `/forget`
+deletes the saved archive and temporary recall. Saved archive access still needs
+authentication. Historical requests never authorize tool execution or file sends.

@@ -252,3 +252,16 @@ test('restored finite sessions are extended, password rotation locks, logout per
   await call('login','rotated');await call('logout');await app.close();app=await createBusiness({env,telegram:{},now:()=>now});await call('memory');assert.match(reply,/Please unlock/);
  }finally{await app?.close();}
 }));
+test('ordinary saveTurn completes full archive without an extra saveRequest call, pages across restart and isolates owners',async()=>fixture(async path=>{
+ let app;const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'private-password'};
+ const login=async id=>app.handle({message:msg(id),command:'login',args:env.BOT_CHAT_PASSWORD,text:'',send:async()=>{}});
+ try{
+  app=await createBusiness({env,telegram:{}});await login(1);await login(2);
+  for(let i=0;i<13;i++){const prompt=`Standalone question ${i}`;await app.saveRequest(msg(1),prompt,'','pending');await app.saveTurn(msg(1),prompt,`Full answer ${i}`);}
+  assert.equal(app.historyPage(msg(1)).total,13);assert.equal(app.historyPage(msg(1),2).rows.length,3);assert.ok(app.historyPage(msg(1)).rows.every(r=>r.state==='completed'));assert.equal(app.historyPage(msg(2)).total,0);
+  const recall=JSON.parse(app.recall(msg(1),{limit:20}));assert.ok(recall.chat.length>2);assert.equal(recall.archive,13);
+  await app.close();app=await createBusiness({env,telegram:{}});
+  assert.equal(app.historyPage(msg(1)).total,13);assert.match(app.context(msg(1)),/Full answer 12/);
+  await app.handle({message:msg(1),command:'forget',args:'',text:'/forget',send:async()=>{}});assert.equal(app.historyPage(msg(1)).total,0);
+ }finally{await app?.close();}
+}));

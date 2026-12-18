@@ -1,3 +1,4 @@
+import {createSessionRecall,recallPageNumber,formatRecallPage} from './chatRecall.js';
 import {LIVE_DATA_TOOLS,lookupLiveData,parseLiveDataRequest,formatLiveData,withoutLiveSources} from './liveData.js';
 import {weatherPlace,getCurrentWeather,formatCurrentWeather} from './currentWeather.js';
 import {searchPublicWeb} from './webSearch.js';
@@ -157,6 +158,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
   const cache = new Map();
   const busy = new Set();
   const busyNotified=new Set(),failureCooldowns=new Map();
+  const sessionRecall=createSessionRecall({now});
   const turns=new Map();
   const controllers = new Set();
   const activeArtifacts = new Set();
@@ -211,6 +213,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
         if(business&&['forgetbusiness','forget'].includes(command)&&busy.has(key)){await send('Wait for your active reply before deleting saved context.');return;}
         if(Number.isSafeInteger(update.update_id)&&business?.claimUpdate&&!await business.claimUpdate(update.update_id,key))return;
         if (business && await business.handle({message,rawText:text,command,args:['login','ownerlogin'].includes(command)?(parsed?.args || ''):redact(parsed?.args || ''),text:['login','ownerlogin'].includes(command)?text:redact(text),send})) {
+          if(['forgetbusiness','forget'].includes(command))sessionRecall.forget(key);
           if(['forgetbusiness','forget'].includes(command)||/^delete (?:saved )?file [a-f0-9]{24}$/i.test(text.trim())){cache.delete(key);workspaces.drop(key);}
           return;
         }
@@ -221,8 +224,8 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
           if ([...busy].some(k => k.endsWith(`:${uid}`))) { await send("Wait for your active reply before clearing context."); return; }
           if (command === "forget") {
             for (const k of cache.keys()) if (k.endsWith(`:${uid}`)) cache.delete(k);
-            workspaces.dropUser(uid);
-          } else { cache.delete(key); workspaces.drop(key); }
+            workspaces.dropUser(uid);sessionRecall.forgetUser(uid);
+          } else { cache.delete(key); workspaces.drop(key);sessionRecall.forget(key); }
           await send("Temporary context cleared. Telegram/provider records are separate."); return;
         }
         if (command === "start") {
@@ -230,6 +233,14 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
           return;
         }
         if (command && !["ask", "chat", "agent"].includes(command)) { await send("Use /help for supported commands."); return; }
+        const recallPage=recallPageNumber(group?extracted.prompt:parsed?parsed.args:text);
+        if(recallPage){
+          let recalled;
+          try{recalled=business?.historyPage?.(message,recallPage);}catch{/* Scoped RAM remains available without granting archive access. */}
+          if(!recalled)recalled=sessionRecall.page(key,recallPage);
+          for(const chunk of chunkTelegramMessage(redact(formatRecallPage(recalled,recallPage))))await send(chunk);
+          return;
+        }
         if(!resourceBudget.check().allowed){await send('The service is under memory or CPU pressure. No new AI/file task was started; please retry shortly.');return;}
         const cooldown=failureCooldowns.get(key);
         if(cooldown&&cooldown.until>now()){
@@ -263,6 +274,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const currentUpload=Boolean(message.document||message.photo||message.voice||message.audio||message.video||message.reply_to_message);
             const includeFiles=!capabilityQuestion&&(currentUpload||/\b(?:AI_)?database[_ ]?[1-9]\d*\b/i.test(requestPrompt)||priorTaskContext||outputPolicy.pdf||outputPolicy.files||outputPolicy.saved);
             requestStarted=true;
+            sessionRecall.add(key,redact(requestPrompt));
             try{await business?.saveRequest?.(message,requestPrompt,'','pending');}catch{await send('Request recovery could not be saved durably; I can still try this reply.');}
             const previousWeather=cache.get(key);
             const weatherLocation=!currentUpload&&!outputPolicy.pdf&&!outputPolicy.files&&!capabilityQuestion?weatherPlace(redact(requestPrompt),previousWeather?.weatherPlace&&now()-previousWeather.time<=300000?previousWeather.weatherPlace:''):null;
@@ -274,7 +286,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 await send(weatherAnswer);
                 cache.set(key,{time:now(),messages:[],pdfDelivered:false,weatherPlace:weatherLocation});
                 while(cache.size>64)cache.delete(cache.keys().next().value);
-                try{await business?.saveTurn?.(message,redact(text),weatherAnswer);await business?.saveRequest?.(message,requestPrompt,weatherAnswer,'completed');}catch{/* Delivery succeeded; no durability claim. */}
+                try{await business?.saveTurn?.(message,requestPrompt,weatherAnswer);await business?.saveRequest?.(message,requestPrompt,weatherAnswer,'completed');}catch{/* Delivery succeeded; no durability claim. */}
                 return;
               }catch{
                 if(turnController.signal.aborted)return;
@@ -291,7 +303,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 await send(liveAnswer);
                 cache.set(key,{time:now(),messages:[],pdfDelivered:false});
                 while(cache.size>64)cache.delete(cache.keys().next().value);
-                try{await business?.saveTurn?.(message,redact(text),liveAnswer);await business?.saveRequest?.(message,requestPrompt,liveAnswer,'completed');}catch{/* Delivered; no storage claim. */}
+                try{await business?.saveTurn?.(message,requestPrompt,liveAnswer);await business?.saveRequest?.(message,requestPrompt,liveAnswer,'completed');}catch{/* Delivered; no storage claim. */}
                 return;
               }catch{
                 if(turnController.signal.aborted)return;
@@ -554,7 +566,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             }
             if (skippedArtifacts&&deliveredNames.length) await send("Some returned files could not be delivered: unsupported type, invalid content, duplicate name or output size/count limit. No file was sent for those outputs.");
             if (stopped||turnController.signal.aborted) return;
-            if(business){try{await business.saveTurn(message,redact(text),redact(answer));}catch{await send('Reply delivered, but durable memory could not be saved (quota/storage limit).');}}
+            if(business){try{await business.saveTurn(message,requestPrompt,redact(answer));}catch{await send('Reply delivered, but durable memory could not be saved (quota/storage limit).');}}
             try{await business?.saveRequest?.(message,requestPrompt,redact(answer),fileDeliveryFailed?'interrupted':'completed');}catch{await send('Reply delivered, but its recovery checkpoint was not saved durably.');}
             // Cache plain exchanges, never replay application rules/attachment dumps as old user requests.
             const history = [...(priorTaskContext?(cache.get(key)?.messages||[]):[]), {role:'user',content:requestPrompt.slice(-7200)}, { role: "assistant", content: answer.replace(/^Thought for [^\n]+\n\n/,'').slice(-8000) }].slice(-8);
@@ -590,7 +602,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
   }
   return { handleUpdate, setBotInfo: info => { currentBotInfo = info; },
     close() {
-      stopped = true; clearInterval(cleanup); cache.clear(); failureCooldowns.clear();busyNotified.clear(); workspaces.clear(); globalRate.clear(); rateLimiter.clear?.();
+      stopped = true; sessionRecall.clear(); clearInterval(cleanup); cache.clear(); failureCooldowns.clear();busyNotified.clear(); workspaces.clear(); globalRate.clear(); rateLimiter.clear?.();
       for (const c of controllers) c.abort(); controllers.clear();
       for (const list of activeArtifacts) for (const file of list) file.buffer.fill(0);
       activeArtifacts.clear(); virtualCli?.close(); sessions?.clear();
