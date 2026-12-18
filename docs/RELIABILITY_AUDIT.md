@@ -355,3 +355,18 @@ to the existing direct current-weather route; forecast/file exclusions remain.
 Retained-history recall fixes from PR60 are already in this branch; this patch
 does not invent old missing chat turns. Interrupted daily-summary work was not
 present in this branch at investigation time.
+
+## Resumed optional daily summary work
+Completed the interrupted daily-summary feature separately from the PDF fix.
+Owner-only /dailybrief on/off/status, off by default, first attempt after 24h,
+reserved durable next-attempt timestamp before a summary-only API call. Reads only
+owner-scoped in-process saved chat/notes; no remote all-database scan. Records a
+short redacted unverified memory, never private reasoning or an action receipt.
+Existing 25-second summary API timeout and 90-second scheduler deadline apply.
+No client tools/artifact creation/Telegram broadcast. Logout, pause, uncertain or
+temporary storage, quota and off/forget prevent writes; late results after off are
+discarded. Tests cover owner authorization, scope, restart, no catch-up storm,
+failure backoff, disabled/logout/memory mode and off during in-flight summary.
+The local scheduler does not require Telegram activity but depends on a running
+process. Existing storage precedence/mirroring preserved; no live Neon credentials,
+deployment or database-wide queries used. No sleep/compute quota guarantee.

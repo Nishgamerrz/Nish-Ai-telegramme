@@ -270,3 +270,36 @@ test('idle reminder ticks do not checkpoint empty nextCheck heartbeats to remote
  const app=await createBusiness({env:{BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'separate'},telegram:{},now:()=>now,storageFactory:async options=>{const storage=await createTieredStorage(options);return new Proxy(storage,{get(target,key){if(key==='save')return async(...args)=>{saves++;return target.save(...args);};return target[key];}});}});
  try{await app.tick();const baseline=saves;for(let i=0;i<10;i++){now+=30*60000;await app.tick();}assert.equal(saves,baseline);}finally{await app.close();}
 }));
+test('daily summary is owner opt-in, scoped, durable across restart and limited to one attempt per 24 hours',async()=>fixture(async path=>{
+ let now=1000,calls=0,app;const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'chat-pass',BOT_OWNER_PASSWORD:'owner-pass'};
+ const summary=async context=>{calls++;assert.match(context,/Owner fact/);assert.doesNotMatch(context,/Other private fact/);return 'Useful owner summary';};
+ const call=async(id,command,args='')=>{const replies=[];await app.handle({message:msg(id),command,args,text:`/${command} ${args}`,send:async text=>replies.push(text)});return replies.at(-1);};
+ try{
+  app=await createBusiness({env,telegram:{},now:()=>now,dailySummarize:summary});
+  await call(1,'ownerlogin','owner-pass');await call(1,'remember','Owner fact');await call(2,'login','chat-pass');await call(2,'remember','Other private fact');
+  assert.match(await call(2,'dailybrief','on'),/Owner access required/);await app.tick();assert.equal(calls,0);
+  assert.match(await call(1,'dailybrief','on'),/Daily summary enabled/);now+=86400001;await app.tick();assert.equal(calls,1);assert.match(app.context(msg(1)),/AI daily summary \(unverified\): Useful owner summary/);assert.doesNotMatch(app.context(msg(2)),/Useful owner summary/);
+  await app.tick();assert.equal(calls,1);await app.close();app=await createBusiness({env,telegram:{},now:()=>now,dailySummarize:summary});await app.tick();assert.equal(calls,1);
+  now+=10*86400000;await app.tick();assert.equal(calls,2);await app.tick();assert.equal(calls,2);
+  await call(1,'dailybrief','off');now+=86400001;await app.tick();assert.equal(calls,2);
+  await call(1,'forget');assert.match(await call(1,'dailybrief','status'),/disabled/);
+ }finally{await app?.close();}
+}));
+test('daily summary failure waits for next day and logout/temporary storage prevent work',async()=>fixture(async path=>{
+ let now=1000,calls=0;const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'chat-pass',BOT_OWNER_PASSWORD:'owner-pass'};
+ const app=await createBusiness({env,telegram:{},now:()=>now,dailySummarize:async()=>{calls++;throw new Error('private provider diagnostic');}});
+ const call=async(command,args='')=>{const replies=[];await app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async t=>replies.push(t)});return replies.at(-1);};
+ try{await call('ownerlogin','owner-pass');await call('remember','Owner fact');await call('dailybrief','on');now+=86400001;await app.tick();await app.tick();assert.equal(calls,1);assert.match(await call('dailybrief','status'),/failed; next daily/);await call('logout');now+=86400001;await app.tick();assert.equal(calls,1);}finally{await app.close();}
+ const temporary=await createBusiness({env:{BOT_CHAT_PASSWORD:'chat-pass',BOT_OWNER_PASSWORD:'owner-pass'},telegram:{},dailySummarize:async()=>{throw new Error('must not run');}});
+ try{const replies=[];const send=async t=>replies.push(t);await temporary.handle({message:msg(),command:'ownerlogin',args:'owner-pass',text:'',send});await temporary.handle({message:msg(),command:'dailybrief',args:'on',text:'',send});assert.match(replies.at(-1),/verified durable storage/);}finally{await temporary.close();}
+}));
+test('daily summary uses only the summary API and disabling while in flight prevents a late memory write',async()=>fixture(async path=>{
+ let now=1000,app,release,started;const ready=new Promise(r=>started=r);
+ const env={BUSINESS_DB_PATH:path,BOT_CHAT_PASSWORD:'chat-pass',BOT_OWNER_PASSWORD:'owner-pass'};
+ const call=async(command,args='')=>app.handle({message:msg(),command,args,text:`/${command} ${args}`,send:async()=>{}});
+ try{
+  app=await createBusiness({env,telegram:{},now:()=>now});
+  app.attachDailyAi({summarizeConversation:async args=>{assert.equal(args.messages.length,2);assert.match(args.messages[0].content,/without|Do not execute/);assert.match(args.messages[0].content,/Scoped fact/);assert.equal(args.executeTool,undefined);started();return new Promise(r=>release=r);},streamChat:()=>{throw new Error('must not run agent tools');}});
+  await call('ownerlogin','owner-pass');await call('remember','Scoped fact');await call('dailybrief','on');now+=86400001;const pending=app.tick();await ready;await call('dailybrief','off');release('Late generated summary');await pending;assert.doesNotMatch(app.context(msg()),/Late generated summary/);
+ }finally{release?.('');await app?.close();}
+}));

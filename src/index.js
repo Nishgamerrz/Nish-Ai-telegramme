@@ -82,6 +82,8 @@ export async function startApplication(env = process.env, { telegramFactory = cr
     logger,
   });
 
+  business.attachDailyAi?.(aiClient);
+
   const rateLimiter = createUserRateLimiter({
     maxPerMinute: config.userRateLimitPerMinute,
   });
