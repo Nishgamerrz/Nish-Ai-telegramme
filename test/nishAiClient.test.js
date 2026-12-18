@@ -390,3 +390,13 @@ it('does not automatically replay a throwing consequential tool and preserves ca
   assert.equal(executions,1);
  }
 });
+it('routes all supported client live-data tools through real handoff continuations',async()=>{
+ const {LIVE_DATA_TOOLS}=await import('../src/liveData.js');let rounds=0;const executed=[];
+ const client=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fixture',fetchImpl:async(_url,init)=>{
+  if(++rounds===1)return sseResponse([{type:'handoff',continuation:[{role:'assistant',content:'Live lookups'}],calls:LIVE_DATA_TOOLS.map((name,i)=>({callId:`live_${i}`,name,args:{place:'Delhi'}}))}]);
+  const results=JSON.parse(init.body).clientToolResults;assert.equal(results.length,LIVE_DATA_TOOLS.length);assert.ok(results.every(r=>r.ok&&r.content==='Fetched evidence'));
+  return sseResponse([{type:'content',delta:'According to the fetched evidence.'},{type:'done'}]);
+ }});
+ await client.streamChat({messages:[{role:'user',content:'Check live sources'}],executeTool:async call=>{executed.push(call.name);return {ok:true,content:'Fetched evidence'};}});
+ assert.deepEqual(executed,LIVE_DATA_TOOLS);assert.equal(rounds,2);
+});

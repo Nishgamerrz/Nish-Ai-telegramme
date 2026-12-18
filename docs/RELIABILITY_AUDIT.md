@@ -286,3 +286,19 @@ falls back without inventing data. Existing document and complex-query paths
 remain unchanged. No production access verified: sandbox outbound policy excludes
 Open-Meteo. The reported PDF cancellation was inspected but not reproduced; no
 claim of fixing its cause is made. No upstream API or website edits.
+
+## Expanded bounded public data tools
+Added client-owned location/timezone, current local time, published currency
+reference rates and current modeled air quality, and exposed existing weather as
+a handoff. Narrow direct routing works without upstream handoff support; complex
+AI tool use still requires the API to emit matching handoffs (upstream unchanged).
+Fixed source set, bounded HTTPS responses/deadlines, argument validation, freshness
+checks, evidence labels, cancellation and four-call turn quota. Public coordinates
+are never advertised as device tracking; server clock assumes host clock accuracy;
+FX rates are explicitly daily reference data; air quality is model output, not a
+station reading or medical advice. Tests cover parsing, freshness/units/ranges,
+no arbitrary endpoint injection, transport options, tool continuation, quota,
+direct routing, honest fallback and cancellation. Full suite: 261 passed, 0 failed,
+0 skipped; lint/build pass. External source reachability and production behavior
+remain unverified because sandbox outbound policy excludes these source hosts.
+No website/upstream API/deployment changes or universal live-data claims.
