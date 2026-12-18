@@ -2,7 +2,7 @@ import {restrictedGet} from './safeHttp.js';
 // Deliberately narrow routing: never treat a document, forecast, conversion or
 // compound request as a standalone weather query.
 export function weatherPlace(text,previous=''){
- const input=String(text).trim();
+ const input=String(text).trim().replace(/\bcurrentweather\b/gi,'current weather');
  if(input.length>160||! /\b(?:temp+p?|temperature|weather)\b/i.test(input))return null;
  let place=input.replace(/[?!.]+$/g,'').replace(/^(?:(?:bro+[ro]*|please|can you|can u|tell me|tell|what is|what's|the|current|now|today)\s+)+/i,'')
   .replace(/\b(?:temp+p?|temperature|weather)\b/gi,' ').replace(/^(?:\s*(?:in|of|for|at|the|current)\s+)+/i,'').replace(/\s+(?:now|today|please|current)$/i,'').trim();
