@@ -825,3 +825,35 @@ failed/direct-weather requests are retained as received prompts, not proof of
 successful actions. `/clear` clears temporary recall; authenticated `/forget`
 deletes the saved archive and temporary recall. Saved archive access still needs
 authentication. Historical requests never authorize tool execution or file sends.
+
+### Idle database usage and optional daily summaries
+Reminder timers check the in-process SQLite state, not Neon on every tick. Empty
+business-check heartbeats no longer checkpoint remote storage. Actual reminders,
+source subscriptions, configured reports, expiry cleanup, user messages and daily
+summaries can still write/wake a configured database. PostgreSQL connections are
+released after one second idle; connection/query deadlines are five seconds.
+Cold-start duration, autosuspend and compute allowances depend on your database
+plan/settings and other clients—no fixed sleep time or monthly quota is promised.
+
+An authenticated owner with verified durable storage can use:
+- `/dailybrief on` — schedule the first summary for 24 hours later.
+- `/dailybrief status` — inspect enabled state, last result and next eligible time.
+- `/dailybrief off` — disable future runs and discard an in-flight late result.
+
+While Suga is running, the existing local scheduler can make one summary-API
+attempt per 24 hours without a new message. It summarizes only that owner's saved
+recent chat/notes (6,500-character input bound), stores at most 1,200 characters as
+an **unverified AI daily summary**, and makes no client tool calls or Telegram
+broadcasts. This saves a concise output, not hidden reasoning. No whole-database
+scan, cross-user recall, unlimited autonomous task execution or all-day AI loop.
+The persisted attempt reservation prevents rapid retries; missed days do not
+create a catch-up burst. Logout, owner credential changes, sleep/maintenance pause,
+uncertain/temporary storage, quota limits and shutdown prevent work. `/forget`
+removes the opt-in/schedule along with saved context. No new secrets are needed.
+
+Existing storage order remains local/configured tiers then labeled temporary
+memory; this feature refuses temporary/uncertain storage. A configured Neon tier
+is required for Neon persistence; `AI_MEMORY_DATABASE_MIRROR=true` can mirror to
+configured database tiers and incurs additional writes. No deployment variables
+were changed. Enable only if AI/database usage and provider charges are acceptable.
+Execution cannot be guaranteed while Suga is suspended or providers are down.
