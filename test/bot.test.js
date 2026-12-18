@@ -717,3 +717,12 @@ it('explicit recall prefers authorized saved archive and does not replay archive
  const h=harness(()=>{throw new Error('no model execution for recall');},{},{business:{handle:async()=>false,historyPage:(_message,page)=>({rows:page===1?[{prompt:'Create a PDF about trees',state:'completed'}]:[],total:1,hasMore:false,temporary:false})}});
  try{await h.update('What did I say in this chat?');assert.match(h.sent.at(-1),/Create a PDF about trees/);assert.match(h.sent.at(-1),/Authorized saved archive/);assert.equal(h.calls.length,0);assert.equal(h.documents.length,0);}finally{h.bot.close();}
 });
+it('detailed five-page trees request sends one genuine PDF above the former single-page output cap',async()=>{
+ const {detailedSvgPage}=await import('./fixtures/detailedSvg.js');const {PDFDocument}=await import('pdf-lib');
+ const h=harness(async args=>{for(let i=0;i<5;i++){const page=detailedSvgPage(i);args.onArtifact({filename:page.filename,mediaType:page.mediaType,content:page.buffer.toString()});page.buffer.fill(0);}return {content:'Five designed pages returned.'};});
+ try{await h.update('Create an pdf 5 pages about trees good gui with many things about trees');assert.equal(h.documents.length,1);assert.ok(h.documents[0].bytes.length>900000);assert.equal((await PDFDocument.load(h.documents[0].bytes)).getPageCount(),5);assert.match(h.edits.at(-1),/Attached:/);assert.doesNotMatch(h.edits.at(-1),/could not be rendered/);}finally{h.bot.close();}
+});
+it('joined currentweather reaches direct weather lookup and does not rely on an AI claim',async()=>{
+ const h=harness(()=>{throw new Error('AI should not be called');},{},{weatherLookup:async place=>{assert.equal(place,'Delhi');return {place:'Delhi',temperature:18,feelsLike:17,observedAt:'fixture',source:'fixture'};}});
+ try{await h.update('Can you tell the currentweather of dehli');assert.equal(h.calls.length,0);assert.match(h.sent.at(-1),/18 °C/);}finally{h.bot.close();}
+});

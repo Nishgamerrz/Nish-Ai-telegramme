@@ -340,3 +340,18 @@ unnecessarily delay reminders. Existing PostgreSQL pools release idle connection
 after one second, with five-second connection/query timeouts for cold starts.
 No Neon sleep/quota/cold-start-duration guarantee: user activity, other apps and
 real scheduled work can wake it. Full suite 271 passed, 0 failed, 0 skipped.
+
+## Detailed multipage PDF aggregate size rejection
+Reproduced five safe SVG canvases (~170 KB source each) rendering to individually
+valid ~530 KB PDF pages, then failing because assembly reused the single-page
+900 KB output cap. Multipage assembly now has a separate 3 MB aggregate allowance,
+with cumulative page-byte admission and final serialized-byte validation. The
+900 KB per-page, 3 MB SVG-source, 2–12 page, sequential-media, pixel/time and SVG
+resource restrictions remain. Detailed fixture tests verify real five-page PDF
+attachment delivery above 900 KB and rejection above the aggregate bound. No
+claim of universal rendering success or production incident diagnosis: the user's
+original failing SVGs were not available. Joined “currentweather” now normalizes
+to the existing direct current-weather route; forecast/file exclusions remain.
+Retained-history recall fixes from PR60 are already in this branch; this patch
+does not invent old missing chat turns. Interrupted daily-summary work was not
+present in this branch at investigation time.

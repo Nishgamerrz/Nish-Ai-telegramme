@@ -25,3 +25,8 @@ test('weather presentation omits provider and URL by default but keeps condition
  assert.match(formatCurrentWeather(value,{includeSource:true}),/https:\/\/api.open-meteo.com/);
  assert.equal(weatherPlace('Brororo tell temp of dehli'),'Delhi');
 });
+test('joined currentweather wording routes directly without enabling forecast or file requests',()=>{
+ assert.equal(weatherPlace('Can you tell the currentweather of dehli'),'Delhi');
+ assert.equal(weatherPlace('Create a PDF about currentweather of Delhi'),null);
+ assert.equal(weatherPlace('currentweather of Delhi tomorrow'),null);
+});

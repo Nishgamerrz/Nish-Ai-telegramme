@@ -70,3 +70,19 @@ test('five-page assembly does not re-admit its own CPU load between pages and st
   const next=await rasterizeArtifact(pages[0],{pdf:true});next.buffer.fill(0);
  }finally{resourceBudget.check=original;}
 });
+test('detailed five-page PDF can exceed a single-page cap but remains within the aggregate document bound',async()=>{
+ const {detailedSvgPage}=await import('./fixtures/detailedSvg.js');
+ const {assembleSvgPdf,MAX_ASSEMBLED_PDF_BYTES}=await import('../src/richFiles.js');
+ const pages=Array.from({length:5},(_,i)=>detailedSvgPage(i));
+ const output=await assembleSvgPdf(pages);
+ try{
+  assert.ok(output.buffer.length>900000,'fixture reproduces old aggregate rejection');assert.ok(output.buffer.length<=MAX_ASSEMBLED_PDF_BYTES);
+  const pdf=await PDFDocument.load(output.buffer,{updateMetadata:false});assert.equal(pdf.getPageCount(),5);assert.equal(pdf.getCreator(),'');assert.equal(pdf.getAuthor(),'');
+  for(const page of pdf.getPages())assert.deepEqual(page.getSize(),{width:1100,height:1500});
+ }finally{output.buffer.fill(0);for(const page of pages)page.buffer.fill(0);}
+});
+test('aggregate PDF allowance remains bounded rather than accepting arbitrarily many detailed bytes',async()=>{
+ const {detailedSvgPage}=await import('./fixtures/detailedSvg.js');const {assembleSvgPdf}=await import('../src/richFiles.js');
+ const page=detailedSvgPage(0);
+ try{await assert.rejects(()=>assembleSvgPdf(Array(12).fill(page)),/Assembled PDF output limit/);}finally{page.buffer.fill(0);}
+});

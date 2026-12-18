@@ -53,6 +53,8 @@ async function renderSvgArtifact(file,{pdf=false}={}){
   return {filename:file.filename.replace(/\.svg$/i,'.png'),mediaType:'image/png',buffer};
 }
 
+// Aggregate document allowance is distinct from the 900 KB per-page limit.
+export const MAX_ASSEMBLED_PDF_BYTES=3000000;
 // Assemble actual SVG artifacts in arrival order, never SVGs merely described in prose.
 export async function assembleSvgPdf(files,{filename='document.pdf',signal}={}){
  if(!Array.isArray(files)||files.length<2||files.length>12||files.some(f=>f.mediaType!=='image/svg+xml')||files.reduce((n,f)=>n+f.buffer.length,0)>3000000)throw new Error('SVG page assembly limit');
@@ -60,19 +62,22 @@ export async function assembleSvgPdf(files,{filename='document.pdf',signal}={}){
  // One document is one admitted media job. Its own CPU use must not reject page 2.
  return withMediaBudget(async()=>{
  const {PDFDocument}=await import('pdf-lib');const document=await PDFDocument.create();
+ let pageBytes=0;
  document.setAuthor('');document.setCreator('');document.setProducer('');
  for(const file of files){
   signal?.throwIfAborted();
   const page=await renderSvgArtifact(file,{pdf:true});
   try{
    signal?.throwIfAborted();
+   pageBytes+=page.buffer.length;
+   if(pageBytes>MAX_ASSEMBLED_PDF_BYTES)throw new Error('Assembled PDF output limit');
    const source=await PDFDocument.load(page.buffer,{updateMetadata:false});
    const [copied]=await document.copyPages(source,[0]);document.addPage(copied);
   }finally{page.buffer.fill(0);}
  }
  signal?.throwIfAborted();
  const buffer=Buffer.from(await document.save({useObjectStreams:true}));
- if(buffer.length>900000){buffer.fill(0);throw new Error('Assembled PDF output limit');}
+ if(buffer.length>MAX_ASSEMBLED_PDF_BYTES){buffer.fill(0);throw new Error('Assembled PDF output limit');}
  return {filename:sanitizeWorkspacePath(filename).replace(/(?:\.pdf)?$/i,'.pdf'),mediaType:'application/pdf',buffer};
  });
 }
