@@ -27,11 +27,15 @@ export async function parseRichUpload({filename,buffer,signal}){
   }));
   return {files:[{filename:sanitizeWorkspacePath(filename)+'.txt',content:extracted.text}],summaryNote:extracted.summary||(compressed?'Read bounded inert text from compressed content; no execution or nested archive processing.':container?'Read bounded container text/cell values only; no execution, formulas, embedded media or layout interpretation.':office?'Read DOCX main document text only; embedded images and layout are not interpreted.':'Read bounded PDF text/OCR; complex layout, charts, signatures and recognition are not verified.')};
 }
-export async function rasterizeArtifact(file,{pdf=false}={}){
+export async function rasterizeArtifact(file,options={}){
+ if(file.mediaType!=='image/svg+xml')return file;
+ return withMediaBudget(()=>renderSvgArtifact(file,options));
+}
+// Internal: caller must hold the process-wide media admission for the full job.
+async function renderSvgArtifact(file,{pdf=false}={}){
   if(file.mediaType!=='image/svg+xml')return file;
   const source=file.buffer.toString('utf8').replace(/&nbsp;/g,'&#160;');
   validateSvg(source);
-  return withMediaBudget(async()=>{
   const {default:sharp}=await import('sharp');
   sharp.cache(false);sharp.concurrency(1);
   const buffer=await sharp(Buffer.from(source),{limitInputPixels:4000000}).resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).png().timeout({seconds:4}).toBuffer();
@@ -47,17 +51,19 @@ export async function rasterizeArtifact(file,{pdf=false}={}){
    }finally{buffer.fill(0);}
   }
   return {filename:file.filename.replace(/\.svg$/i,'.png'),mediaType:'image/png',buffer};
-  });
 }
 
 // Assemble actual SVG artifacts in arrival order, never SVGs merely described in prose.
 export async function assembleSvgPdf(files,{filename='document.pdf',signal}={}){
  if(!Array.isArray(files)||files.length<2||files.length>12||files.some(f=>f.mediaType!=='image/svg+xml')||files.reduce((n,f)=>n+f.buffer.length,0)>3000000)throw new Error('SVG page assembly limit');
+ signal?.throwIfAborted();
+ // One document is one admitted media job. Its own CPU use must not reject page 2.
+ return withMediaBudget(async()=>{
  const {PDFDocument}=await import('pdf-lib');const document=await PDFDocument.create();
  document.setAuthor('');document.setCreator('');document.setProducer('');
  for(const file of files){
   signal?.throwIfAborted();
-  const page=await rasterizeArtifact(file,{pdf:true});
+  const page=await renderSvgArtifact(file,{pdf:true});
   try{
    signal?.throwIfAborted();
    const source=await PDFDocument.load(page.buffer,{updateMetadata:false});
@@ -68,4 +74,5 @@ export async function assembleSvgPdf(files,{filename='document.pdf',signal}={}){
  const buffer=Buffer.from(await document.save({useObjectStreams:true}));
  if(buffer.length>900000){buffer.fill(0);throw new Error('Assembled PDF output limit');}
  return {filename:sanitizeWorkspacePath(filename).replace(/(?:\.pdf)?$/i,'.pdf'),mediaType:'application/pdf',buffer};
+ });
 }

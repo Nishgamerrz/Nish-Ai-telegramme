@@ -55,3 +55,18 @@ test('bounded page assembler rejects unsafe/incomplete types and respects cancel
  await assert.rejects(()=>assembleSvgPdf([good,good],{signal:abort.signal}));
  await assert.rejects(()=>assembleSvgPdf([good,{...good,buffer:Buffer.from('<svg><image href="file:///etc/passwd"/></svg>')}]),/Unsupported/);
 });
+test('five-page assembly does not re-admit its own CPU load between pages and still rejects pressure at job start',async()=>{
+ const {assembleSvgPdf}=await import('../src/richFiles.js');
+ const {resourceBudget}=await import('../src/resourceBudget.js');
+ const original=resourceBudget.check;let admissions=0;
+ const pages=Array.from({length:5},(_,i)=>({filename:'page.svg',mediaType:'image/svg+xml',buffer:Buffer.from(svg.replace('Trees',`Trees page ${i+1}`))}));
+ resourceBudget.check=()=>++admissions===1?{allowed:true,reason:null}:{allowed:false,reason:'cpu'};
+ try{
+  const output=await assembleSvgPdf(pages);
+  try{assert.equal(admissions,1);const doc=await PDFDocument.load(output.buffer);assert.equal(doc.getPageCount(),5);assert.equal(doc.getCreator(),'');}finally{output.buffer.fill(0);}
+  await assert.rejects(()=>assembleSvgPdf(pages),/Resource pressure/);
+  resourceBudget.check=()=>({allowed:true});
+  // Denied admission and completed jobs must both release the single processing slot.
+  const next=await rasterizeArtifact(pages[0],{pdf:true});next.buffer.fill(0);
+ }finally{resourceBudget.check=original;}
+});

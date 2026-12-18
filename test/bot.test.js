@@ -640,3 +640,13 @@ it('rate-limit Retry-After is enforced without an automatic retry',async()=>{
   clock=30001;fail=false;await h.update('Hello');assert.equal(h.calls.length,2);assert.match(h.edits.at(-1),/Available again/);
  }finally{h.bot.close();}
 });
+it('a failed full PDF assembly emits one failure notice, not repeated page conversions and duplicate warnings',async()=>{
+ const {resourceBudget}=await import('../src/resourceBudget.js');const original=resourceBudget.check;let checks=0;
+ const h=harness(async args=>{
+  for(let i=0;i<5;i++)args.onArtifact({filename:`trees_${i}.svg`,mediaType:'image/svg+xml',content:`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><text x="10" y="30">Trees ${i}</text></svg>`});
+  resourceBudget.check=()=>{checks++;return {allowed:false,reason:'cpu'};};
+  return {content:'Created five pages'};
+ },{},{resourceBudget:{check:()=>({allowed:true})}});
+ try{await h.update('Can u create an pdf about trees 5 pages good gui');assert.equal(h.documents.length,0);assert.equal(checks,1);assert.match(h.edits.at(-1),/No file delivery is confirmed/);assert.equal(h.sent.filter(t=>/Some returned files/.test(t)).length,0);}
+ finally{resourceBudget.check=original;h.bot.close();}
+});
