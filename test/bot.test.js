@@ -568,7 +568,7 @@ it('actual client SVG handoffs create five real page artifacts and deliver a fiv
   return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
  }});
  const h=harness(args=>client.streamChat(args));
- try{await h.update('Create a PDF about trees 5 pages');assert.equal(h.documents.length,1);assert.equal((await PDFDocument.load(h.documents[0].bytes)).getPageCount(),5);assert.match(h.edits.at(-1),/Attached:/);}finally{h.bot.close();}
+ try{await h.update('Create a PDF about trees 5 pages');assert.equal(rounds,1);assert.equal(h.documents.length,1);assert.equal((await PDFDocument.load(h.documents[0].bytes)).getPageCount(),5);assert.match(h.edits.at(-1),/Attached:/);}finally{h.bot.close();}
 });
 it('no-file turns cannot execute local file handoffs even when the API suggests them',async()=>{
  const {createNishAiClient}=await import('../src/nishAiClient.js');let rounds=0,executions=0;
@@ -725,4 +725,41 @@ it('detailed five-page trees request sends one genuine PDF above the former sing
 it('joined currentweather reaches direct weather lookup and does not rely on an AI claim',async()=>{
  const h=harness(()=>{throw new Error('AI should not be called');},{},{weatherLookup:async place=>{assert.equal(place,'Delhi');return {place:'Delhi',temperature:18,feelsLike:17,observedAt:'fixture',source:'fixture'};}});
  try{await h.update('Can you tell the currentweather of dehli');assert.equal(h.calls.length,0);assert.match(h.sent.at(-1),/18 °C/);}finally{h.bot.close();}
+});
+it('complete five-page SVG set stops a stalled narration stream and delivers without replaying generation',async()=>{
+ const {PDFDocument}=await import('pdf-lib');let calls=0,aborted=false;
+ const h=harness(async args=>{
+  calls++;args.signal.addEventListener('abort',()=>{aborted=true;},{once:true});
+  for(let i=0;i<5;i++)args.onArtifact({filename:`page${i}.svg`,mediaType:'image/svg+xml',content:`<svg xmlns="http://www.w3.org/2000/svg" width="150" height="200"><text x="5" y="30">Trees ${i}</text></svg>`});
+  return new Promise(()=>{});
+ },{requestTotalTimeoutMs:5000,requestIdleTimeoutMs:4000});
+ try{await h.update('Create a PDF 5 pages about trees good gui');assert.equal(calls,1);assert.equal(aborted,true);assert.equal(h.documents.length,1);assert.equal((await PDFDocument.load(h.documents[0].bytes)).getPageCount(),5);assert.match(h.edits.at(-1),/Attached:/);assert.doesNotMatch(h.edits.at(-1),/too long|cancelled/);}finally{h.bot.close();}
+});
+it('file generation reserves a bounded part of the total deadline for validation and delivery',async()=>{
+ const {fileGenerationTimeoutMs}=await import('../src/bot.js');
+ assert.equal(fileGenerationTimeoutMs({requestTotalTimeoutMs:180000}),150000);
+ assert.equal(fileGenerationTimeoutMs({requestTotalTimeoutMs:5000}),4000);
+ assert.equal(fileGenerationTimeoutMs({requestTotalTimeoutMs:300000}),270000);
+ const {PDFDocument}=await import('pdf-lib');const doc=await PDFDocument.create();doc.addPage();const pdf=Buffer.from(await doc.save());
+ const h=harness(async args=>{args.onArtifact({filename:'trees.pdf',mediaType:'application/pdf',encoding:'base64',content:pdf.toString('base64')});return new Promise(()=>{});},{requestTotalTimeoutMs:2000,requestIdleTimeoutMs:2000});
+ try{await h.update('Create a PDF about trees 1 page');assert.equal(h.documents.length,1);assert.match(h.edits.at(-1),/Attached: trees.pdf/);}finally{pdf.fill(0);h.bot.close();}
+});
+it('unsafe or incomplete page sets cannot trigger complete-page early success',async()=>{
+ let completeSignal;
+ const h=harness(async args=>{
+  completeSignal=args.signal;
+  for(let i=0;i<4;i++)args.onArtifact({filename:`page${i}.svg`,mediaType:'image/svg+xml',content:`<svg width="150" height="200"><text x="5" y="30">Trees ${i}</text></svg>`});
+  args.onArtifact({filename:'unsafe.svg',mediaType:'image/svg+xml',content:'<svg><image href="https://example.test/external.png"/></svg>'});
+  assert.equal(args.signal.aborted,false);return {content:'An incomplete set is not a completed PDF.'};
+ });
+ try{await h.update('Create a PDF about trees 5 pages');assert.ok(completeSignal);assert.equal(h.documents.length,0);assert.doesNotMatch(h.edits.at(-1),/delivery completed|Attached:/);}finally{h.bot.close();}
+});
+it('partial saved archive does not hide additional known session prompts during recall',async()=>{
+ const business={handle:async()=>false,context:()=>'',saveRequest:async()=>{},saveTurn:async()=>{},historyPage:()=>({rows:[{prompt:'Old text-file question',state:'completed'}],total:1,hasMore:false,temporary:false})};
+ const h=harness(async()=>({content:'Answered'}),{},{business});
+ try{
+  await h.update('What is photosynthesis?');await h.update('Can you tell about trees?');const calls=h.calls.length;
+  await h.update('What did I said in this chat tell everything');
+  assert.equal(h.calls.length,calls);const reply=h.sent.join('\n');assert.match(reply,/Old text-file question/);assert.match(reply,/What is photosynthesis/);assert.match(reply,/Can you tell about trees/);assert.match(reply,/may overlap saved history; not a combined total/);
+ }finally{h.bot.close();}
 });
