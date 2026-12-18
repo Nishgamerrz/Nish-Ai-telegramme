@@ -329,3 +329,14 @@ backfilled. Tests: ordinary completion without a second saveRequest, saved histo
 restart, user isolation, paging across standalone/direct-weather turns, no file or
 tool execution, temporary expiry/deletion. Full suite 270 passed, 0 failed, 0 skipped;
 lint/build passed. No live storage/Telegram, upstream API or website changes.
+
+## Idle database wake-up prevention
+Business reminder ticks query in-process SQLite, not Neon. Found and removed an
+empty nextCheck checkpoint heartbeat written every configured business-check
+interval even without sources, image jobs or schedules. Idle ticks now cause no
+storage.save after initialization unless actual state changes (including real
+expiry cleanup). Reminder timing remains unchanged; slowing the local tick would
+unnecessarily delay reminders. Existing PostgreSQL pools release idle connections
+after one second, with five-second connection/query timeouts for cold starts.
+No Neon sleep/quota/cold-start-duration guarantee: user activity, other apps and
+real scheduled work can wake it. Full suite 271 passed, 0 failed, 0 skipped.
