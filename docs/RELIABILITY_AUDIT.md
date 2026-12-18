@@ -250,3 +250,13 @@ vague retries and file/mutation requests remain non-replayable. No upstream/API,
 website or deployment changes were made. These client fixes cannot restore a
 server-owned browser or make an unavailable provider succeed. Tests use fixtures,
 not live Telegram/provider traffic.
+
+## Tool failure isolation
+Client handoff adapters that throw or return malformed/empty success results no
+longer crash the complete chat stream. Each becomes a failed, unconfirmed tool
+result while successful sibling evidence is retained for model continuation.
+Cancellation still stops continuation. No action is automatically replayed:
+throwing mutations may already have executed. Private exception details are not
+included in tool results. This is failure containment, not a guarantee that
+external tools/providers succeed, nor an automatic alternate-provider search.
+Validation: full suite 246 passed, 0 failed, 0 skipped; lint/build passed.
