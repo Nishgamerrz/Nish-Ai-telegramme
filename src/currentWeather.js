@@ -7,7 +7,7 @@ export function weatherPlace(text,previous=''){
  let place=input.replace(/[?!.]+$/g,'').replace(/^(?:(?:bro+[ro]*|please|can you|can u|tell me|tell|what is|what's|the|current|now|today)\s+)+/i,'')
   .replace(/\b(?:temp+p?|temperature|weather)\b/gi,' ').replace(/^(?:\s*(?:in|of|for|at|the|current)\s+)+/i,'').replace(/\s+(?:now|today|please|current)$/i,'').trim();
  if(!place)return previous||null;
- if(!/^[\p{L}][\p{L} .'-]{1,79}(?:,\s*[\p{L} .'-]{2,40})?$/u.test(place)||/\b(?:create|pdf|and|or|forecast|tomorrow|yesterday|convert|celsius|fahrenheit|why|how|explain|write|search|delete|save|send|remember)\b/i.test(place))return null;
+ if(!/^[\p{L}][\p{L} .'-]{1,79}(?:,\s*[\p{L} .'-]{2,40})?$/u.test(place)||/\b(?:sources?|links?|citations?|create|pdf|and|or|forecast|tomorrow|yesterday|convert|celsius|fahrenheit|why|how|explain|write|search|delete|save|send|remember)\b/i.test(place))return null;
  return place.replace(/\bdehli\b/ig,'Delhi');
 }
 export async function getCurrentWeather(place,{signal,get=restrictedGet,now=Date.now}={}){
@@ -27,6 +27,6 @@ export async function getCurrentWeather(place,{signal,get=restrictedGet,now=Date
  const label=[loc.name,typeof loc.admin1==='string'?loc.admin1.slice(0,100):'',loc.country].filter(Boolean).join(', ').replace(/[\r\n\x00-\x1f]/g,' ');
  return {place:label,temperature:current.temperature_2m,feelsLike:current.apparent_temperature,observedAt:new Date(timestamp).toISOString(),source:url};
 }
-export function formatCurrentWeather(value){
- return `${value.place}: ${value.temperature} °C (feels like ${value.feelsLike} °C).\nConditions time: ${value.observedAt} (UTC).\nSource: Open-Meteo — current model conditions, not a local station measurement.\n${value.source}`;
+export function formatCurrentWeather(value,{includeSource=false}={}){
+ return `${value.place}: ${value.temperature} °C (feels like ${value.feelsLike} °C).\nConditions time: ${value.observedAt} (UTC).\nCurrent model conditions, not a local station measurement.${includeSource?`\nSource: Open-Meteo\n${value.source}`:''}`;
 }

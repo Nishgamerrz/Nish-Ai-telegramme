@@ -18,3 +18,10 @@ test('missing, invalid or stale weather is never reported as current; cancellati
  }
  const controller=new AbortController();controller.abort();let calls=0;await assert.rejects(()=>getCurrentWeather('Delhi',{signal:controller.signal,get:async()=>{calls++;return '{}';}}));assert.equal(calls,0);
 });
+test('weather presentation omits provider and URL by default but keeps conditions and uncertainty',async()=>{
+ const {formatCurrentWeather}=await import('../src/currentWeather.js');
+ const value={place:'Delhi, India',temperature:18,feelsLike:15.9,observedAt:'2026-12-14T12:00:00Z',source:'https://api.open-meteo.com/fixture'};
+ assert.doesNotMatch(formatCurrentWeather(value),/Source:|https?:|Open-Meteo/);assert.match(formatCurrentWeather(value),/18 °C/);assert.match(formatCurrentWeather(value),/Conditions time:/);assert.match(formatCurrentWeather(value),/model conditions/);
+ assert.match(formatCurrentWeather(value,{includeSource:true}),/https:\/\/api.open-meteo.com/);
+ assert.equal(weatherPlace('Brororo tell temp of dehli'),'Delhi');
+});

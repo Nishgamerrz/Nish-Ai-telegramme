@@ -302,3 +302,14 @@ direct routing, honest fallback and cancellation. Full suite: 261 passed, 0 fail
 0 skipped; lint/build pass. External source reachability and production behavior
 remain unverified because sandbox outbound policy excludes these source hosts.
 No website/upstream API/deployment changes or universal live-data claims.
+
+## Compact default live-data replies
+Removed default source/provider labels and URL appendices from direct weather and
+other supported live-data presentation. Retained source URL fields internally,
+unit/timestamp/freshness validation and model/reference-rate qualifiers. Scoped
+source-line/link filtering covers recognized live-data AI fallback replies only;
+explicit source questions and unrelated responses remain unfiltered. No generic
+citation/link deletion from documents or all chat output. Added direct recognition
+for “Can you give the location for dehli”. Existing short weather followups still
+require a successful, scoped recent weather place; no default city is invented.
+No provider availability, PDF, API or website changes are claimed.
