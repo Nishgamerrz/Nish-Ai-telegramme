@@ -359,3 +359,34 @@ it('parallel read handoffs keep per-call progress IDs and ordered tool results a
  assert.equal(peak,3);assert.equal(round,2);
  const final=statuses.at(-1).tools;assert.equal(final.length,4);assert.ok(final.every(tool=>tool.status==='completed'));
 });
+it('isolates thrown or malformed tool results and continues with successful evidence without replay',async()=>{
+ for(const broken of [()=>{throw new Error('private credentials diagnostic');},()=>undefined,()=>({ok:true}),()=>({ok:true,content:'  '})]){
+  let rounds=0;const executions=[];
+  const client=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fixture',fetchImpl:async(_url,init)=>{
+   rounds++;if(rounds===1)return sseResponse([{type:'handoff',continuation:[{role:'assistant',content:'Tools requested'}],calls:[
+    {callId:'failed',name:'search_web',args:{query:'trees'}},
+    {callId:'good',name:'read_workspace_file',args:{path:'notes.txt'}},
+   ]}]);
+   const results=JSON.parse(init.body).clientToolResults;
+   assert.equal(results.length,2);assert.equal(results[0].ok,false);assert.match(results[0].error,/unconfirmed/);assert.doesNotMatch(results[0].error,/credentials|diagnostic/);
+   assert.equal(results[1].ok,true);assert.equal(results[1].content,'Saved notes evidence');
+   return sseResponse([{type:'content',delta:'Search failed; the saved notes say trees have roots.'},{type:'done'}]);
+  }});
+  const result=await client.streamChat({messages:[{role:'user',content:'Search and read my notes'}],executeTool:async call=>{executions.push(call.name);return call.name==='search_web'?broken():{ok:true,content:'Saved notes evidence'};}});
+  assert.match(result.content,/saved notes/);assert.equal(rounds,2);assert.deepEqual(executions,['search_web','read_workspace_file']);
+  assert.equal(result.tools.find(t=>t.name==='search_web').status,'failed');
+ }
+});
+it('does not automatically replay a throwing consequential tool and preserves cancellation',async()=>{
+ for(const cancel of [false,true]){
+  let rounds=0,executions=0;const controller=new AbortController();
+  const client=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fixture',fetchImpl:async(_url,init)=>{
+   rounds++;if(rounds===1)return sseResponse([{type:'handoff',continuation:[{role:'assistant',content:'Requested action'}],calls:[{callId:'action',name:'run_virtual_cli',args:{}}]}]);
+   assert.equal(JSON.parse(init.body).clientToolResults[0].ok,false);
+   return sseResponse([{type:'content',delta:'The action could not be confirmed; check its state before retrying.'},{type:'done'}]);
+  }});
+  const run=()=>client.streamChat({messages:[{role:'user',content:'Perform an authorized action'}],signal:controller.signal,executeTool:async()=>{executions++;if(cancel)controller.abort();throw new Error('private');}});
+  if(cancel){await assert.rejects(run);assert.equal(rounds,1);}else{assert.match((await run()).content,/could not be confirmed/);assert.equal(rounds,2);}
+  assert.equal(executions,1);
+ }
+});
