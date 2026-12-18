@@ -1,3 +1,4 @@
+import {weatherPlace,getCurrentWeather,formatCurrentWeather} from './currentWeather.js';
 import {searchPublicWeb} from './webSearch.js';
 import {CLIENT_FILE_TOOLS,executeClientFileTool} from './clientFileTools.js';
 import {resourceBudget as defaultResourceBudget} from './resourceBudget.js';
@@ -133,7 +134,7 @@ export const replyTimeoutMs=config=>Number.isFinite(config?.requestTotalTimeoutM
 export const isCurrentWeatherRequest=text=>/\b(?:temp|temperature|weather)\b/i.test(String(text))&&!/\b(?:yesterday|historical|history|last week|last year|tomorrow|forecast|convert|celsius|fahrenheit)\b/i.test(String(text))&&!/\b(?:create|make|send|save|remember|schedule|remind|delete|buy|pay|post|upload|convert)\b/i.test(String(text));
 export const safeRecoveryRequest=text=>/^(?:hi|hello|hey|what can (?:u|you) do|what are your capabilities|help me get started)[.!?\s]*$/i.test(String(text).trim())||isCapabilitiesRequest(text)||isCurrentWeatherRequest(text)||/^(?:search (?:the web |online )?for .{1,250}|(?:what is |what’s )?(?:the )?distance (?:from|between) .{1,200}|.{1,80} distance from .{1,80})[.!?\s]*$/i.test(String(text).trim());
 
-export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, business, media, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger, resourceBudget=defaultResourceBudget, now=Date.now, webSearch=searchPublicWeb,
+export function createBotHandler({ config, workspaces = createWorkspaces(), sessions, virtualCli, business, media, secrets = [], aiClient, telegram, rateLimiter, concurrencyLimiter, logger, resourceBudget=defaultResourceBudget, now=Date.now, webSearch=searchPublicWeb, weatherLookup=getCurrentWeather,
   botInfo = { id: null, username: "" } }) {
   const transport=telegram;
   telegram={...transport};
@@ -262,6 +263,24 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             const includeFiles=!capabilityQuestion&&(currentUpload||/\b(?:AI_)?database[_ ]?[1-9]\d*\b/i.test(requestPrompt)||priorTaskContext||outputPolicy.pdf||outputPolicy.files||outputPolicy.saved);
             requestStarted=true;
             try{await business?.saveRequest?.(message,requestPrompt,'','pending');}catch{await send('Request recovery could not be saved durably; I can still try this reply.');}
+            const previousWeather=cache.get(key);
+            const weatherLocation=!currentUpload&&!outputPolicy.pdf&&!outputPolicy.files&&!capabilityQuestion?weatherPlace(redact(requestPrompt),previousWeather?.weatherPlace&&now()-previousWeather.time<=300000?previousWeather.weatherPlace:''):null;
+            if(weatherLocation){
+              try{
+                const reading=await weatherLookup(weatherLocation,{signal:turnController.signal});
+                if(turnController.signal.aborted)return;
+                const weatherAnswer=redact(formatCurrentWeather(reading));
+                await send(weatherAnswer);
+                cache.set(key,{time:now(),messages:[],pdfDelivered:false,weatherPlace:weatherLocation});
+                while(cache.size>64)cache.delete(cache.keys().next().value);
+                try{await business?.saveTurn?.(message,redact(text),weatherAnswer);await business?.saveRequest?.(message,requestPrompt,weatherAnswer,'completed');}catch{/* Delivery succeeded; no durability claim. */}
+                return;
+              }catch{
+                if(turnController.signal.aborted)return;
+                // A bounded live source failure may still be served by AI search.
+                prompt+='\nThe direct current-weather source failed. Try another available live source; no temperature has been verified. Never invent a reading.';
+              }
+            }
             const requestedDatabase=requestPrompt.match(/\b(?:AI_)?database[_ ]?([1-9]\d*)\b/i)?.[1];
             if(requestedDatabase){workspaces.drop(key);cache.delete(key);}
             let databaseLoads=0,webSearches=0;

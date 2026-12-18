@@ -751,3 +751,19 @@ network failures or empty results produce honest failure, never fabricated data.
 This does not change the upstream API: it must still emit the tool handoff, and
 its server-owned tools may execute upstream instead. No guarantee of provider
 availability or production search verification is implied.
+
+### Direct current-weather replies
+Simple standalone temperature/weather requests now use a bounded client-owned
+Open-Meteo geocoding + current-conditions lookup before invoking AI search. No
+provider key is required. The answer names the geocoder's top-ranked location
+(including region/country), UTC conditions time and source; use a more specific
+place if that location is not the intended one. Current conditions are model
+estimates, not a claim of a local weather-station measurement. Missing/stale
+(over two hours), invalid or failed readings are never presented as current.
+A short place-less temperature follow-up can reuse the last successful weather
+place for five minutes, in that chat/user scope only; readings are fetched again.
+Requests are fixed-host HTTPS with public DNS pinning, no redirects, 32 KiB per
+response and a four-second deadline per request. Location queries are disclosed
+to Open-Meteo. Failure can fall back to existing AI/search; forecasts, compound
+requests and arbitrary live facts are not handled by this narrow route. Service
+availability and production access are not guaranteed.
