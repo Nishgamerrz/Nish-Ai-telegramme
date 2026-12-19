@@ -406,3 +406,15 @@ is explicitly rechecked before execution. No tool/mutation replay, raw diagnosti
 or fake success. Full suite: 288 passed, 0 failed, 0 skipped; lint/build pass.
 External outages and upstream tool policy remain outside this client-only fix;
 no live Telegram/provider, API repository or website edits.
+
+## Pinned delivery and SVG photos
+Implemented guarded proposed pinned_files selection/download flow, selected-only
+artifact collection, private same-origin fixed-route bearer transfer, DNS pinning,
+byte/MIME/time/count limits and no redirect/cross-origin auth forwarding. Correct
+actual-file receipts; safe total/mixed failures; no-file turns cannot download.
+SVG rendering/fonts already existed; added real PNG/JPEG photo multipart sends,
+image signature admission and bounded dimension validation, without duplicate raw
+SVG by default. Checked upstream read-only: pin tool/event absent; browser stored
+PDF route needs account authentication. See PINNED_DELIVERY_AUDIT.md for source
+revision, complete current server deliverable-tool audit and integration gaps.
+No actual deployed pin/Telegram/credential verification or upstream edits.

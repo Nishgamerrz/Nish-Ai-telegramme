@@ -147,9 +147,9 @@ export function createTelegramClient({
     throw new TelegramApiError(method, 429, "Rate limit retries exhausted");
   }
 
-  async function sendDocument(chatId, filename, contentBuffer, caption = "", { signal, mediaType = "application/octet-stream" } = {}) {
+  async function sendAttachment(method,field,chatId, filename, contentBuffer, caption = "", { signal, mediaType = "application/octet-stream" } = {}) {
     if (!Buffer.isBuffer(contentBuffer) || contentBuffer.length > 2 * 1024 * 1024 || !/^[A-Za-z0-9_. -]{1,120}$/.test(filename)) {
-      throw new TelegramApiError("sendDocument", 400, "Invalid or oversized output file");
+      throw new TelegramApiError(method, 400, "Invalid or oversized output file");
     }
     const controller = new AbortController();
     const onCallerAbort = () => controller.abort(signal?.reason);
@@ -162,9 +162,9 @@ export function createTelegramClient({
       form.append("chat_id", String(chatId));
       if (caption) form.append("caption", String(caption).slice(0, 1000));
       const blob = new Blob([contentBuffer], { type: mediaType });
-      form.append("document", blob, filename);
+      form.append(field, blob, filename);
 
-      const response = await fetchImpl(`${baseUrl}/sendDocument`, {
+      const response = await fetchImpl(`${baseUrl}/${method}`, {
         method: "POST",
         redirect: "error",
         body: form,
@@ -176,15 +176,18 @@ export function createTelegramClient({
       }
       const status = response.status || Number(data?.error_code) || 500;
       const description = typeof data?.description === "string" ? data.description.slice(0, 240) : "";
-      throw new TelegramApiError("sendDocument", status, "Request rejected");
+      throw new TelegramApiError(method, status, "Request rejected");
     } catch (err) {
       if (err instanceof TelegramApiError) throw err;
-      throw new TelegramApiError("sendDocument", 0, "Network request failed or timed out");
+      throw new TelegramApiError(method, 0, "Network request failed or timed out");
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onCallerAbort);
     }
   }
+
+  const sendDocument=(...args)=>sendAttachment("sendDocument","document",...args);
+  const sendPhoto=(...args)=>sendAttachment("sendPhoto","photo",...args);
 
   async function downloadFile(fileId, maxBytes = 2 * 1024 * 1024, { signal } = {}) {
     const chunks = [];
@@ -287,5 +290,6 @@ export function createTelegramClient({
       return sent;
     },
     sendDocument,
+    sendPhoto,
   };
 }

@@ -780,3 +780,48 @@ it('a real request prefixed with hi still reaches the requested live lookup',asy
  const h=harness(async()=>({content:'Answer from AI'}),{},{weatherLookup:async()=>{calls++;return {place:'Delhi',temperature:18,feelsLike:17,observedAt:'fixture',source:'fixture'};}});
  try{await h.update('Hi tell Delhi temp');assert.equal(calls,1);assert.match(h.sent.at(-1),/18 °C/);}finally{h.bot.close();}
 });
+it('pinned SSE selection sends exactly selected files, not earlier artifacts or prose filenames',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let downloads=0;
+ const files=[{id:'artifact_a',filename:'selected.txt',mimeType:'text/plain',byteLength:5,downloadUrl:'/api/ai-artifacts/artifact_a'}];
+ const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async file=>{downloads++;return {filename:file.filename,mediaType:file.mimeType,encoding:'base64',content:Buffer.from('hello').toString('base64')};},fetchImpl:async()=>new Response([
+  {type:'artifact',artifact:{filename:'unselected.txt',content:'not selected'}},{type:'pinned_files',files},{type:'artifact',artifact:{filename:'also-unselected.txt',content:'not selected'}},{type:'content',delta:'Attached: invented.svg https://api.example.test/private-token'},{type:'done'},
+ ].map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})});
+ const h=harness(args=>client.streamChat(args));
+ try{await h.update('Create a txt file about trees');assert.equal(downloads,1);assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'selected.txt');assert.equal(h.documents[0].bytes.toString(),'hello');assert.match(h.edits.at(-1),/Attached: selected.txt/);assert.doesNotMatch(h.edits.at(-1),/invented|private-token|unselected/);}finally{h.bot.close();}
+});
+it('multiple pinned files deliver independently, duplicates deduplicate, and failures never claim success',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');
+ for(const failure of ['none','download','send']){
+  const files=['one','two'].map(id=>({id,filename:id+'.txt',mimeType:'text/plain',byteLength:3,downloadUrl:'/api/ai-artifacts/'+id}));
+  const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async file=>{if(failure==='download')throw new Error('private URL diagnostic');return {filename:file.filename,mediaType:file.mimeType,content:file.id};},fetchImpl:async()=>new Response(`data: ${JSON.stringify({type:'pinned_files',files:[...files,files[0]]})}\n\ndata: {"type":"done"}\n\n`,{headers:{'content-type':'text/event-stream'}})});
+  const h=harness(args=>client.streamChat(args),{},failure==='send'?{telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async(_id,_mid,text)=>{h.edits.push(text);},sendDocument:async()=>{throw new Error('send failed');}}}:{});
+  try{await h.update('Create two txt files about trees');if(failure==='none'){assert.equal(h.documents.length,2);assert.match(h.edits.at(-1),/one.txt, two.txt/);}else{assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/No selected file delivery is confirmed/);assert.doesNotMatch(h.edits.at(-1),/File delivery completed|private URL/);}}finally{h.bot.close();}
+ }
+});
+it('pinned SVG is really rendered with bundled fonts and sent as one correctly named PNG photo',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');const {default:sharp}=await import('sharp');const photos=[];
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="white"/><text x="10" y="90" font-family="Noto Sans" font-size="40">Sunset</text></svg>';
+ const pin={id:'sunset',filename:'sunset.svg',mimeType:'image/svg+xml',byteLength:Buffer.byteLength(svg),downloadUrl:'/api/ai-artifacts/sunset'};
+ const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async()=>({filename:'sunset.svg',mediaType:'image/svg+xml',content:svg}),fetchImpl:async()=>new Response(`data: ${JSON.stringify({type:'pinned_files',files:[pin]})}\n\ndata: {"type":"done"}\n\n`,{headers:{'content-type':'text/event-stream'}})});
+ const visible=[];const h=harness(args=>client.streamChat(args),{},{telegram:{sendMessage:async()=>({message_id:1}),editMessageText:async(_id,_mid,text)=>visible.push(text),sendPhoto:async(_id,name,buffer,_caption,options)=>{assert.equal(options.mediaType,'image/png');photos.push({name,buffer:Buffer.from(buffer)});},sendDocument:async()=>{throw new Error('No confusing raw SVG duplicate');}}});
+ try{await h.update('Draw a sunset image');assert.equal(photos.length,1);assert.equal(photos[0].name,'sunset.png');assert.equal(photos[0].buffer.subarray(0,8).toString('hex'),'89504e470d0a1a0a');const pixels=await sharp(photos[0].buffer).removeAlpha().raw().toBuffer();assert.ok(pixels.filter(v=>v<128).length>500);assert.match(visible.at(-1),/Attached: sunset.png/);assert.doesNotMatch(visible.at(-1),/Attached: sunset.svg/);}finally{h.bot.close();}
+});
+it('a late pin selection overrides a complete earlier SVG set and selected five-page pins assemble correctly',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');const {PDFDocument}=await import('pdf-lib');let reads=0;
+ const pages=Array.from({length:5},(_,i)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${150+i}" height="220"><text x="5" y="40">Selected ${i}</text></svg>`);
+ const files=pages.map((svg,i)=>({id:`page_${i}`,filename:`selected_${i}.svg`,mimeType:'image/svg+xml',byteLength:Buffer.byteLength(svg),downloadUrl:`/api/ai-artifacts/page_${i}`}));
+ const events=[...pages.map((_,i)=>({type:'artifact',artifact:{filename:`old_${i}.svg`,mediaType:'image/svg+xml',content:`<svg width="50" height="50"><text x="2" y="20">Old ${i}</text></svg>`}})),{type:'pinned_files',files},{type:'done'}];
+ const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async file=>{reads++;return {filename:file.filename,mediaType:file.mimeType,content:pages[Number(file.id.split('_')[1])]};},fetchImpl:async()=>new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})});
+ const h=harness(args=>client.streamChat(args));
+ try{await h.update('Create a PDF about trees 5 pages');assert.equal(reads,5);assert.equal(h.documents.length,1);const doc=await PDFDocument.load(h.documents[0].bytes);assert.equal(doc.getPageCount(),5);assert.deepEqual(doc.getPage(0).getSize(),{width:150,height:220});assert.doesNotMatch(h.edits.at(-1),/old_/);}finally{h.bot.close();}
+});
+it('client file handoffs cannot add unselected artifacts after a pin selection',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let round=0;
+ const file={id:'selected',filename:'selected.txt',mimeType:'text/plain',byteLength:5,downloadUrl:'/api/ai-artifacts/selected'};
+ const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async()=>({filename:'selected.txt',mediaType:'text/plain',content:'hello'}),fetchImpl:async(_url,init)=>{
+  if(++round===1)return new Response([{type:'pinned_files',files:[file]},{type:'handoff',continuation:[{role:'assistant',content:'attempt extra file'}],calls:[{callId:'extra',name:'create_text_file',args:{filename:'unselected.txt',content:'must not send'}}]}].map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+  assert.equal(JSON.parse(init.body).clientToolResults[0].ok,false);return new Response('data: {"type":"done"}\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ const h=harness(args=>client.streamChat(args));
+ try{await h.update('Create a txt file about trees');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'selected.txt');}finally{h.bot.close();}
+});

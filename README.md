@@ -872,3 +872,27 @@ a universal natural-language authorization classifier or upstream tool override.
 Cosmetic tool-status/activity notification failures no longer discard a successful
 AI stream. Cancellation, provider/network errors and actual tool execution errors
 remain real failures; this does not guarantee external-service availability.
+
+### Pinned artifact delivery compatibility
+Telegram now recognizes proposed `pinned_files` SSE selections for an explicitly
+requested file. When present, only that selection is delivered; raw artifacts and
+later local file handoffs cannot add unselected attachments. Each selected file
+must provide `id`, safe `filename`, `mimeType`, integer `byteLength` and
+`downloadUrl`. Downloads use only the configured HTTPS API origin and matching
+`/api/ai-artifacts/{id}` route, with public-DNS pinning, no redirects, eight-second
+deadline, exact MIME/byte validation, 2 MiB per file and 3 MB total/12 unique pins.
+Normal format/count/PDF-page policy is still applied, so unsupported files fail
+honestly. API credentials and signed URLs are never shown to the Telegram user.
+
+SVG rendering already runs server-side with sharp and bundled Noto fonts. Images
+now use a real Telegram PNG/JPEG photo upload when supported by the transport;
+SVG sends one PNG by default, not an extra raw vector. Receipts name the actual
+`.png` file. Failed downloads/renders/sends never count as delivered. Legacy
+inline artifacts remain supported if no pin event occurs.
+
+**Integration not yet verified live:** the inspected upstream revision does not
+ship `pinned_files`/`pin_file_for_delivery`, and its browser-account stored-PDF
+endpoint uses a different authentication context. Cross-origin signed downloads
+and browser cookie forwarding are intentionally unsupported. See
+[the contract/tool audit](docs/PINNED_DELIVERY_AUDIT.md) for exact findings, supported
+types, compatibility limits and deployed-API checks still required.

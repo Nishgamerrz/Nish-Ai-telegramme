@@ -1,3 +1,4 @@
+import {downloadPinnedFile,validatePinnedFile} from './pinnedDownloads.js';
 import {LIVE_DATA_TOOLS} from './liveData.js';
 import {runToolCalls} from './toolScheduler.js';
 import {CLIENT_FILE_TOOLS} from './clientFileTools.js';
@@ -198,6 +199,7 @@ export function createNishAiClient({
   apiToken,
   fetchImpl = fetch,
   publicReader = readPublicPage,
+  artifactReader=downloadPinnedFile,
   firstByteTimeoutMs = 30_000,
   idleTimeoutMs = 45_000,
   totalTimeoutMs = 180_000,
@@ -227,6 +229,8 @@ export function createNishAiClient({
     memorySummary = "",
     workspaceFiles = [],
     onArtifact,
+    onPinnedFiles,
+    onArtifactDeliveryError,
     executeTool,
     onContent,
     onToolStatus,
@@ -305,6 +309,9 @@ export function createNishAiClient({
       }
     };
 
+    let pinnedEventSeen=false;
+    const downloadedPins=new Set();
+    let pinnedBytes=0;
     let continuation = [];
     let clientToolResults = [];
 
@@ -418,6 +425,24 @@ export function createNishAiClient({
                 case "title":
                 case "provider_diagnostics":
                   // Explicitly do NOT expose hidden reasoning, raw tool args/results, or diagnostics to Telegram
+                  break;
+
+                case "pinned_files":
+                  if(fileOutputRequested)enqueueCallback(async()=>{
+                    if(!pinnedEventSeen){pinnedEventSeen=true;await onPinnedFiles?.();}
+                    if(!Array.isArray(event.files)||event.files.length>12){await onArtifactDeliveryError?.();return;}
+                    for(const file of event.files){
+                      masterAbort.signal.throwIfAborted();
+                      try{
+                        validatePinnedFile(file,apiUrl);
+                        if(downloadedPins.has(file.id))continue;
+                        if(downloadedPins.size>=12||pinnedBytes+file.byteLength>3000000)throw new Error('Pin limit');
+                        downloadedPins.add(file.id);pinnedBytes+=file.byteLength;
+                        const artifact=await artifactReader(file,{apiUrl,apiToken,signal:masterAbort.signal});
+                        await onArtifact?.(artifact,{pinned:true});
+                      }catch{masterAbort.signal.throwIfAborted();await onArtifactDeliveryError?.();}
+                    }
+                  });
                   break;
 
                 case "artifact":
