@@ -439,3 +439,17 @@ photo transport reused. Provider 503 retains safe explicit upstream status.
 304 tests passed, 0 failed, 0 skipped; lint/build clean. Source and end-to-end
 fixture verified, no live deployed authenticated SSE/Telegram verification.
 See the top of PINNED_DELIVERY_AUDIT.md; older absent-event findings are historical.
+
+## Sparse sunset illustration follow-up
+User-provided raster showed mostly white canvas and one dark wave after successful
+photo delivery. Original SVG unavailable; no claim of a proven renderer defect.
+Added subject-specific composition guidance to existing file-only rule, preserved
+through bounded context/continuations, respecting explicitly minimal artwork and
+avoiding fixed templates, fake visual inspection, retries or host execution.
+Found validator accepted undefined local references (which can silently omit
+fills). Now reject missing local definitions and duplicate IDs before rendering;
+forward definitions/local gradients remain supported. No repainting of user SVGs
+or arbitrary nonwhite/shape-count beauty threshold. A real raster regression checks
+sky, sun, sea and foreground RGB locations in a known portable composed fixture.
+Full suite 307 passed, 0 failed, 0 skipped; lint/build pass. No live provider design
+quality or original-source diagnosis asserted; deployment still required.

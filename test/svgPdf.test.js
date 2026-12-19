@@ -86,3 +86,18 @@ test('aggregate PDF allowance remains bounded rather than accepting arbitrarily 
  const page=detailedSvgPage(0);
  try{await assert.rejects(()=>assembleSvgPdf(Array(12).fill(page)),/Assembled PDF output limit/);}finally{page.buffer.fill(0);}
 });
+test('undefined SVG paints and symbols fail instead of silently dropping the scene; forward local references work',async()=>{
+ const {validateSvg}=await import('../src/svgSafety.js');
+ for(const body of ['<rect width="100" height="100" fill="url(#sky)"/>','<use href="#sun"/>','<style>rect{fill:url(#sky)}</style><rect/>','<g id="a"/><g id="a"/>'])assert.throws(()=>validateSvg(`<svg>${body}</svg>`),/Undefined SVG reference|Duplicate SVG ID/);
+ assert.doesNotThrow(()=>validateSvg('<svg><rect fill="url(#sky)"/><defs><linearGradient id="sky"/></defs></svg>'));
+});
+test('a composed portable sunset preserves sky, sun and foreground colors through real PNG rendering',async()=>{
+ const {rasterizeArtifact}=await import('../src/richFiles.js');const {default:sharp}=await import('sharp');
+ const content='<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"><rect width="800" height="600" fill="#e87962"/><path d="M0 220H800V390H0Z" fill="#f8b66c"/><circle cx="400" cy="300" r="70" fill="#ffe7a3"/><path d="M0 390H800V600H0Z" fill="#536c89"/><path d="M360 420H440L490 540H310Z" fill="#e6a87a"/><path d="M0 520Q160 460 300 550T800 510V600H0Z" fill="#293b50"/></svg>';
+ const output=await rasterizeArtifact({filename:'sunset.svg',mediaType:'image/svg+xml',buffer:Buffer.from(content)});
+ try{
+  assert.equal(output.filename,'sunset.png');const {data,info}=await sharp(output.buffer).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  const pixel=(x,y)=>[...data.subarray((y*info.width+x)*info.channels,(y*info.width+x)*info.channels+3)];
+  assert.deepEqual(pixel(20,20),[232,121,98]);assert.deepEqual(pixel(400,300),[255,231,163]);assert.deepEqual(pixel(20,450),[83,108,137]);assert.deepEqual(pixel(400,590),[41,59,80]);
+ }finally{output.buffer.fill(0);}
+});
