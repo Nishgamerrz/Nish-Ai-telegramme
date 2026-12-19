@@ -244,6 +244,7 @@ export function createNishAiClient({
 
   async function streamChat({
     messages,
+    currentUserRequest,
     memorySummary = "",
     workspaceFiles = [],
     onArtifact,
@@ -261,12 +262,24 @@ export function createNishAiClient({
       throw new NishAiError("Please send a non-empty message.", { code: "EMPTY_MESSAGE" });
     }
 
-    // File-only rules must not turn ordinary chat into a document task.
-    if(fileOutputRequested){
-      const last=safeMessages.at(-1);
-      last.content=`${last.content.slice(-(MAX_MESSAGE_CHARS-GENERATED_FILE_RULE.length-2))}\n\n${GENERATED_FILE_RULE}`;
-      safeMessages=normalizeApiMessages(safeMessages);
+    // The API validates currentUserRequest against the latest user's final suffix.
+    // Never let application guidance become current intent via its legacy parser.
+    const last=safeMessages.at(-1);
+    const intent=currentUserRequest===undefined?last.content:String(currentUserRequest).trim();
+    if((currentUserRequest!==undefined&&typeof currentUserRequest!=='string')||!intent||intent.length>MAX_MESSAGE_CHARS){
+      throw new NishAiError('The current request is empty or too long. Please send a shorter request.',{code:'PAYLOAD_TOO_LARGE'});
     }
+    let prefix=last.content===intent?'':last.content.endsWith(`\n\n${intent}`)?last.content.slice(0,-intent.length-2):last.content;
+    // Preserve the actual request before optional context/guidance. Very long
+    // requests keep their bytes rather than silently becoming a truncated task.
+    let rule=fileOutputRequested?GENERATED_FILE_RULE:'';
+    const available=MAX_MESSAGE_CHARS-intent.length;
+    if(rule.length+2>available)rule='';
+    const suffix=rule?`${rule}\n\n${intent}`:intent;
+    const prefixBudget=MAX_MESSAGE_CHARS-suffix.length-2;
+    prefix=prefixBudget>0?prefix.slice(-prefixBudget):'';
+    last.content=prefix?`${prefix}\n\n${suffix}`:suffix;
+    safeMessages=normalizeApiMessages(safeMessages);
 
     const cleanSummary = typeof memorySummary === "string"
       ? memorySummary.trim().slice(0, MAX_SUMMARY_CHARS)
@@ -349,6 +362,7 @@ export function createNishAiClient({
 
         const payload = {
           messages: safeMessages,
+          currentUserRequest:intent,
           workspaceFiles: boundWorkspaceFiles(workspaceFiles),
           ...(cleanSummary ? { memorySummary: cleanSummary } : {}),
           ...(continuation.length ? { continuation } : {}),

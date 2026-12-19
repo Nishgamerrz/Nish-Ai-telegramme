@@ -958,3 +958,18 @@ arrived; it does not prove a provider outage or identify its underlying cause.
 The former blanket service-unavailable string was removed by PR70. Seeing old
 wording warrants verifying the hosted revision, not assuming a deployment merely
 because a PR merged. See [the regression evidence](docs/PR70_REGRESSION_CHECK.md).
+
+### Current-request field for the API
+The bot now sends the user's actual current request as `currentUserRequest`, with
+that exact text as the latest user message's final suffix. Output/application
+instructions come before it. This is required by the current API contract: without
+the separate field the API inferred the last paragraph, which previously was our
+file-generation policy, not the user's TXT/image/PDF task. The mismatch reproduced
+locally before repair. Current intent is stable across tool continuations and
+kept within the existing bounds; optional guidance is omitted if it cannot fit
+with a very long request. No tool/file permissions are granted by this field.
+
+See [the contract repair and reproduction](docs/CURRENT_REQUEST_CONTRACT.md).
+Tests cover actual text bytes, pinned image/PDF rendering and repeated same-chat
+requests using a contract-aware API fixture. This does not claim live deployment
+verification or eliminate real provider errors/no-artifact responses.

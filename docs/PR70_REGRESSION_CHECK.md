@@ -1,5 +1,9 @@
 # PR70 repeated-image regression check
 
+**Subsequent finding:** a separate all-file current-request contract mismatch was
+reproduced and repaired after this investigation. See CURRENT_REQUEST_CONTRACT.md.
+The live-error attribution limits below still apply.
+
 ## Scope and status
 
 Checked Telegram repo base/PR70 merge `1a75e213113a3d20601e7dfd034b99d0f3a17c0c`.

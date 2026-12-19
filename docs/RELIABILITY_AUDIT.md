@@ -493,3 +493,16 @@ after-pin error coverage, and allowlisted failure code logging without raw remot
 diagnostics. No new mutation retry, timeout increases or fake success. Full suite
 318 passed, 0 failed, 0 skipped; lint/build/diff pass. Live issue remains unresolved
 pending runtime deployment revision and matching failure-code/server evidence.
+
+## Current request lost behind application guidance (all-file contract bug)
+New read-only upstream evidence: validator infers the last user paragraph when
+currentUserRequest is absent, while our client ended every file request with the
+file-generation rule. Contract regression failed before changes with policy as
+intent instead of exact TXT request. Fixed separate currentUserRequest field and
+API-required exact latest-message suffix, with guidance/context before real task,
+on every continuation. Preserve current request before optional guidance in the
+8k limit; invalid explicit fields fail locally. No new auth/retries/fallback files.
+Repeated TXT/image/PDF actual-byte delivery and multiline/long-input/continuation
+contract tests pass; full suite 321/0/0, lint/build clean. See
+CURRENT_REQUEST_CONTRACT.md. Confirms a real client mismatch, not proof of the
+root cause of every live SSE error; deployed runtime/provider remains unverified.

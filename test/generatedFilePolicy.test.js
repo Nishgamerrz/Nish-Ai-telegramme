@@ -24,9 +24,9 @@ test('live no-branding/custom-layout rule survives maximum context and tool cont
   const event=payloads.length===1?{type:'handoff',continuation:[{role:'assistant',content:'read'}],calls:[{callId:'one',name:'read_workspace_file',args:{path:'notes.txt'}}]}:{type:'done'};
   return new Response(`data: ${JSON.stringify(event)}\n\n`,{headers:{'content-type':'text/event-stream'}});
  }});
- await ai.streamChat({fileOutputRequested:true,messages:[{role:'user',content:'x'.repeat(10000)+' Make a custom trees PDF'}],workspaceFiles:[{filename:'notes.txt',content:'Trees'}]});
+ await ai.streamChat({currentUserRequest:'Make a custom trees PDF',fileOutputRequested:true,messages:[{role:'user',content:'x'.repeat(10000)+' Make a custom trees PDF'}],workspaceFiles:[{filename:'notes.txt',content:'Trees'}]});
  assert.equal(payloads.length,2);
- for(const payload of payloads){const text=payload.messages.at(-1).content;assert.ok(text.length<=8000);assert.ok(text.endsWith(GENERATED_FILE_RULE));assert.match(text,/Make a custom trees PDF/);assert.match(text,/original layout/);assert.match(text,/metadata/);}
+ for(const payload of payloads){const text=payload.messages.at(-1).content;assert.ok(text.length<=8000);assert.ok(text.includes(GENERATED_FILE_RULE));assert.ok(text.endsWith('\n\nMake a custom trees PDF'));assert.equal(payload.currentUserRequest,'Make a custom trees PDF');assert.match(text,/Make a custom trees PDF/);assert.match(text,/original layout/);assert.match(text,/metadata/);}
 });
 test('base64 SVG vendor footer is stripped before actual raster/PDF rendering while subject text survives',async()=>{
  const {rasterizeArtifact}=await import('../src/richFiles.js');const {PDFDocument}=await import('pdf-lib');
