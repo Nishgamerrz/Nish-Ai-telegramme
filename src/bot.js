@@ -18,6 +18,7 @@ import { MAX_TELEGRAM_FILE_BYTES, boundWorkspaceFiles, artifactToTelegramBuffer 
 import { NishAiError } from "./nishAiClient.js";
 import { chunkTelegramMessage } from "./telegramClient.js";
 
+const SAFE_FAILURE_CODES=new Set(['TIMEOUT','NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM','INVALID_CONTENT_TYPE','INVALID_HANDOFF','RATE_LIMITED','PAYLOAD_TOO_LARGE','TOOL_LIMIT','QUEUE_FULL','AUTH_ERROR','HTTP_ERROR']);
 const PREVIEW_CHAR_LIMIT = 3600;
 
 export function parseCommand(text, botUsername = "") {
@@ -627,7 +628,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
         if (business && ["RATE_LIMITED", "UPSTREAM_UNAVAILABLE", "TIMEOUT", "NETWORK_ERROR"].includes(err?.code)) business.pause();
         if(requestStarted){try{await business?.saveRequest?.(message,requestPrompt,redact(partialReply),'interrupted');}catch{/* No raw errors or failed persistence claims. */}}
         if (stopped) {if(statusMessageId!==null)await telegram.editMessageText(cid,statusMessageId,'Reply stopped.').catch(()=>{});return;}
-        logger?.warn("Chat request failed safely", { status: Number(err?.status) || 0 });
+        logger?.warn("Chat request failed safely", { status: Number(err?.status) || 0, code:SAFE_FAILURE_CODES.has(err?.code)?err.code:"UNKNOWN" });
         const weatherFailure=isCurrentWeatherRequest(requestPrompt)&&['TIMEOUT','NETWORK_ERROR','UPSTREAM_UNAVAILABLE','STREAM_ERROR','STREAM_INTERRUPTED','INCOMPLETE_STREAM'].includes(err?.code);
         const errorText = err instanceof NishAiError ? `${weatherFailure&&err.code==='STREAM_ERROR'?'The AI stream could not complete this response. Please try again.':err.userMessage}${weatherFailure?' No current reading is confirmed.':''}`
           : err?.code==="QUEUE_FULL"?"The bot is busy with another reply. Please retry shortly; /cancel stops your own active reply.":"Could not complete that request. Please try again shortly.";

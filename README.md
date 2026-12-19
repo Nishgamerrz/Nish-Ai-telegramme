@@ -943,3 +943,18 @@ event without a trustworthy cause stays an unspecified stream failure; raw remot
 messages are not exposed. Weather failures still explicitly say no current reading
 is confirmed. Actual provider outages/timeouts remain possible; no mutation replay,
 new continuation retry or fake successful file fallback has been added.
+
+### Diagnosing repeated image failures
+The reported `iamge` typo is normalized for intent, just like the correctly spelled
+“Broo give an sunset image”. Repeated same-chat image tests cover actual PNG
+rendering/upload formatting, before-file SSE errors and errors after verified pins.
+To exercise three ~76s turns with real elapsed staged fixture delays, run:
+`NISH_TEST_IMAGE_LATENCY_SCALE=1 node --test --test-name-pattern='same-chat consecutive' test/repeatedImageDelivery.test.js`.
+Normal suite uses scaled stage timing. These tests do not probe live providers.
+
+Safe failure logs include an allowlisted local error code and HTTP status, never
+raw API error text or tool arguments. An SSE STREAM_ERROR means an error event
+arrived; it does not prove a provider outage or identify its underlying cause.
+The former blanket service-unavailable string was removed by PR70. Seeing old
+wording warrants verifying the hosted revision, not assuming a deployment merely
+because a PR merged. See [the regression evidence](docs/PR70_REGRESSION_CHECK.md).

@@ -80,3 +80,8 @@ test('colloquial give/send/show image requests enable generation, but reading, s
  for(const text of ['Broo give an sunset image','Broo give a sunset image','give me an image of sunset','send me a sunset picture','show a sunset illustration'])assert.equal(telegramOutputPolicy(text).files,true,text);
  for(const text of ['Explain how to give an image','Read this image','give me the saved image','give me a sunset image, no files','What can you do with images?'])assert.equal(telegramOutputPolicy(text).files,false,text);
 });
+test('reported iamge typo uses the same bounded image intent without overriding no-files or reading questions',()=>{
+ assert.equal(telegramOutputPolicy('Give an sunset iamge').files,true);
+ assert.equal(telegramOutputPolicy('Give an sunset iamge, no files').files,false);
+ assert.equal(telegramOutputPolicy('Explain what this iamge shows').files,false);
+});
