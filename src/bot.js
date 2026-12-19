@@ -505,7 +505,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 else { skippedArtifacts = true; file?.buffer.fill(0); }
               return false;
             };
-            const result = await withStreamRecovery((signal,activity,markOutput) => aiClient.streamChat({ messages, signal,onActivity:activity,fileOutputRequested:outputPolicy.pdf||outputPolicy.files,
+            const result = await withStreamRecovery((signal,activity,markOutput) => aiClient.streamChat({ messages, currentUserRequest:redact(requestPrompt).slice(-7200),signal,onActivity:activity,fileOutputRequested:outputPolicy.pdf||outputPolicy.files,
               workspaceFiles: includeFiles?boundWorkspaceFiles(workspaces.files(key)):[],
               executeTool: call => {if(signal.aborted)return {ok:false,error:'Reply stopped'};markOutput();if(CLIENT_FILE_TOOLS.includes(call.name))return executeClientFileTool(call,{allowText:outputPolicy.files&&!outputPolicy.pdf,allowSvg:outputPolicy.pdf||outputPolicy.files,collectArtifact,redact});if(!outputPolicy.pdf&&(pdfTool(call.name)||/^(?:convert_)?svg_to_pdf$/i.test(call.name)))return {ok:false,error:'No PDF conversion was requested in the current message.'};if(capabilityQuestion)return {ok:false,error:'Answer this capability question inline; no action or file conversion was requested.'};if(LIVE_DATA_TOOLS.includes(call.name)){
                 if(++liveLookups>4)return {ok:false,error:'Live-data lookup limit reached'};
