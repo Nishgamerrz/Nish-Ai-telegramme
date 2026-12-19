@@ -390,3 +390,19 @@ rather than inventing a deduplicated total or silently hiding RAM-only messages.
 Unrecorded old Telegram messages remain unrecoverable. Full suite 283 passed,
 0 failed, 0 skipped; lint/build pass. The production failing response/timeout cause
 cannot be identified from pasted text alone; no live deployment verified.
+
+## Tool-free greetings and cosmetic callback failure isolation
+Added narrow whole-message local small-talk handling (not prefix matching),
+including greetings that reply to old upload messages. No AI call means no
+server-owned or client-owned tool calls on those turns. New attachment requests
+and real greeting-prefixed actions remain on normal paths. Authentication,
+rate/resource/active-turn controls and exact /start response preserved. Existing
+AI-execution tests now use real non-greeting questions; dedicated tests assert
+zero greeting AI/tool/file activity and scoped recall retention.
+
+Reproduced progress callback rejection interrupting an otherwise successful SSE
+response. Cosmetic onToolStatus and onActivity failures are isolated; cancellation
+is explicitly rechecked before execution. No tool/mutation replay, raw diagnostics
+or fake success. Full suite: 288 passed, 0 failed, 0 skipped; lint/build pass.
+External outages and upstream tool policy remain outside this client-only fix;
+no live Telegram/provider, API repository or website edits.

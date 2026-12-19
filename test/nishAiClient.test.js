@@ -400,3 +400,15 @@ it('routes all supported client live-data tools through real handoff continuatio
  await client.streamChat({messages:[{role:'user',content:'Check live sources'}],executeTool:async call=>{executed.push(call.name);return {ok:true,content:'Fetched evidence'};}});
  assert.deepEqual(executed,LIVE_DATA_TOOLS);assert.equal(rounds,2);
 });
+it('cosmetic status/activity callback failures cannot turn a successful stream into reply errors',async()=>{
+ for(const activity of [()=>{throw new Error('private progress error');},async()=>{throw new Error('private async error');}]){
+  const client=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fixture',fetchImpl:async()=>sseResponse([{type:'tool',id:'t',name:'search_web',state:'completed'},{type:'content',delta:'Actual answer'},{type:'done'}])});
+  const result=await client.streamChat({messages:[{role:'user',content:'Check a public fact'}],onToolStatus:async()=>{throw new Error('private status error');},onActivity:activity});
+  assert.equal(result.content,'Actual answer');assert.equal(result.tools[0].status,'completed');
+ }
+});
+it('status callback cancellation is still honored rather than swallowed as a cosmetic error',async()=>{
+ const controller=new AbortController();let executed=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fixture',fetchImpl:async()=>sseResponse([{type:'handoff',continuation:[{role:'assistant',content:'tools'}],calls:[{callId:'t',name:'search_web',args:{query:'trees'}}]}])});
+ await assert.rejects(()=>client.streamChat({messages:[{role:'user',content:'Find trees'}],signal:controller.signal,onToolStatus:async()=>{controller.abort();throw new Error('status update cancelled');},executeTool:async()=>{executed++;return {ok:true,content:'not allowed after cancel'};}}));assert.equal(executed,0);
+});

@@ -55,7 +55,7 @@ it('isolates users, keeps only temporary turns, clears context and ignores group
   assert.equal(h.calls[3].messages.length, 1);
   await h.update('chatter', { chat: { id: -1, type: 'group' } });
   assert.equal(h.calls.length, 4);
-  await h.update('@testbot hello', { chat: { id: -1, type: 'group' } });
+  await h.update('@testbot explain trees', { chat: { id: -1, type: 'group' } });
   assert.equal(h.calls.length, 5);
 });
 it('chunks large Unicode replies', () => {
@@ -97,7 +97,7 @@ it('bounds global chat admission across users without saving rejected context',a
     telegram:{sendMessage:async(c,t)=>{sent.push(t);return{message_id:1};},editMessageText:async()=>{}},
     aiClient:{streamChat:async()=>{calls++;return{content:'ok'};}},
   });
-  const update=id=>bot.handleUpdate({message:{message_id:1,from:{id},chat:{id,type:'private'},text:'hi'}});
+  const update=id=>bot.handleUpdate({message:{message_id:1,from:{id},chat:{id,type:'private'},text:'Explain trees'}});
   await update(1);await update(2);assert.equal(calls,1);assert.match(sent.at(-1),/wait a minute/);bot.close();
 });
 it('selected database image is reinterpreted from original pixels instead of stale cached OCR',async()=>{
@@ -131,8 +131,8 @@ it('blocks unsolicited PDFs, stale claims, saved-file sends and buttons on greet
   await h.update('Hi.');await h.update('Hello ooo');
   assert.equal(h.documents.length,0);assert.ok(toolResults.every(r=>r.ok===false));
   assert.ok(h.edits.every(s=>!/trees PDF|was created|create_pdf_file/.test(s)));
-  assert.match(h.edits.at(-1),/Hi! How can I help/);
-  assert.match(h.calls.at(-1).messages.at(-1).content,/Do not resume completed tasks/);
+  assert.match(h.sent.at(-1),/Hi! How can I help/);
+  assert.equal(h.calls.length,0);assert.equal(toolResults.length,0);
  }finally{h.bot.close();}
 });
 it('enforces one PDF by default, permits explicitly multiple PDFs, and does not reuse old intent',async()=>{
@@ -173,13 +173,13 @@ it('streams a safe thinking indicator and replaces it on completion and cancella
  let entered;const ready=new Promise(r=>{entered=r;});let finish;
  const h=harness(async args=>{entered();await new Promise(r=>{finish=r;});return{content:'Finished'};});
  try{
-  const pending=h.update('Hi');await ready;
+  const pending=h.update('Explain trees');await ready;
   await new Promise(r=>setTimeout(r,1100));assert.ok(h.edits.some(s=>s.includes('AI thinking…')));
   finish();await pending;assert.doesNotMatch(h.edits.at(-1),/AI thinking|Thinking…/);
  }finally{h.bot.close();}
  let begin;const active=new Promise(r=>{begin=r;});
  const c=harness(async args=>{begin();return new Promise((resolve,reject)=>args.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));});
- try{const pending=c.update('Hi');await active;await c.update('/cancel');await pending;assert.doesNotMatch(c.edits.at(-1),/AI thinking|Thinking…/);assert.match(c.edits.at(-1),/cancelled/i);}finally{c.bot.close();}
+ try{const pending=c.update('Explain trees');await active;await c.update('/cancel');await pending;assert.doesNotMatch(c.edits.at(-1),/AI thinking|Thinking…/);assert.match(c.edits.at(-1),/cancelled/i);}finally{c.bot.close();}
 });
 it('uses the actual custom SVG canvas for PDF requests, not a parallel upstream PDF template',async()=>{
  const {PDFDocument}=await import('pdf-lib');
@@ -296,7 +296,7 @@ it('resource pressure defers AI tasks while start and cancellation remain availa
   assert.match(h.sent.at(-1),/No new AI\/file task was started/);
   await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
   await h.update('/cancel');assert.match(h.sent.at(-1),/Cancelled/);
-  allowed=true;await h.update('Hello');assert.equal(h.calls.length,1);
+  allowed=true;await h.update('Explain trees');assert.equal(h.calls.length,1);
  }finally{h.bot.close();}
 });
 it('weather transient failures get one safe retry and a plain truthful error without API diagnostics',async()=>{
@@ -334,7 +334,7 @@ it('explicit server retry delay prevents early requests, stays scoped, and expir
   assert.equal(h.calls.length,1);assert.equal(h.sent.length,count);assert.match(h.sent.at(-1),/No new AI request was started/);
   await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
   fail=false;await h.update('other user',{from:{id:12}});assert.equal(h.calls.length,2);
-  clock+=15001;await h.update('Hello');assert.equal(h.calls.length,3);assert.match(h.edits.at(-1),/Recovered/);
+  clock+=15001;await h.update('What can you do?');assert.equal(h.calls.length,3);assert.match(h.edits.at(-1),/Recovered/);
  }finally{h.bot.close();}
 });
 it('burst messages during an active reply produce one actionable busy notice and cancel releases the slot',async()=>{
@@ -407,7 +407,8 @@ it('greetings and unrelated questions cannot deliver or claim an old PDF even af
  const h=harness(async args=>{args.onArtifact({filename:'old.pdf',mediaType:'application/pdf',encoding:'base64',content:Buffer.from('%PDF-1.4 fixture').toString('base64')});return{content:'Just created old.pdf.\nI can answer your current question.'};});
  try{
   await h.update('Create a PDF');const count=h.documents.length;
-  for(const prompt of ['Hi','Hello','Can','What is photosynthesis?']){
+  await h.update('Hi');await h.update('Hello');assert.equal(h.documents.length,count);assert.match(h.sent.at(-1),/Hi! How can I help/);
+  for(const prompt of ['Can','What is photosynthesis?']){
    await h.update(prompt);assert.equal(h.documents.length,count);assert.equal(h.calls.at(-1).fileOutputRequested,false);
    assert.doesNotMatch(h.edits.at(-1),/Just created old.pdf/);assert.match(h.edits.at(-1),/current question/);
   }
@@ -639,7 +640,7 @@ it('rate-limit Retry-After is enforced without an automatic retry',async()=>{
  try{
   await h.update('Almora weather');assert.equal(h.calls.length,1);assert.match(h.edits.at(-1),/30s/);
   await h.update('Again');assert.equal(h.calls.length,1);assert.match(h.sent.at(-1),/30 seconds/);
-  clock=30001;fail=false;await h.update('Hello');assert.equal(h.calls.length,2);assert.match(h.edits.at(-1),/Available again/);
+  clock=30001;fail=false;await h.update('What can you do?');assert.equal(h.calls.length,2);assert.match(h.edits.at(-1),/Available again/);
  }finally{h.bot.close();}
 });
 it('a failed full PDF assembly emits one failure notice, not repeated page conversions and duplicate warnings',async()=>{
@@ -762,4 +763,20 @@ it('partial saved archive does not hide additional known session prompts during 
   await h.update('What did I said in this chat tell everything');
   assert.equal(h.calls.length,calls);const reply=h.sent.join('\n');assert.match(reply,/Old text-file question/);assert.match(reply,/What is photosynthesis/);assert.match(reply,/Can you tell about trees/);assert.match(reply,/may overlap saved history; not a combined total/);
  }finally{h.bot.close();}
+});
+it('greetings after file work and greeting replies to old uploads never invoke AI, tools or readers',async()=>{
+ let searches=0,reads=0;
+ const h=harness(()=>{throw new Error('must not call AI for small talk');},{},{webSearch:async()=>{searches++;throw new Error('must not search');},liveDataLookup:async()=>{reads++;throw new Error('must not look up');}});
+ try{
+  for(const text of ['hi','Hiiii brooooo!!','hello','hi how are you?','thanks brooo'])await h.update(text);
+  await h.update('hi',{reply_to_message:{text:'Create a PDF now',document:{file_id:'old',file_name:'old.pdf'}}});
+  assert.equal(h.calls.length,0);assert.equal(searches,0);assert.equal(reads,0);assert.equal(h.documents.length,0);assert.match(h.sent.at(-1),/Hi! How can I help/);assert.equal(h.edits.length,0);
+  await h.update('What did I say in this chat?');assert.match(h.sent.join('\n'),/Hiiii brooooo/);
+  await h.update('/start');assert.equal(h.sent.at(-1),'Hi! How can I help you today!');
+ }finally{h.bot.close();}
+});
+it('a real request prefixed with hi still reaches the requested live lookup',async()=>{
+ let calls=0;
+ const h=harness(async()=>({content:'Answer from AI'}),{},{weatherLookup:async()=>{calls++;return {place:'Delhi',temperature:18,feelsLike:17,observedAt:'fixture',source:'fixture'};}});
+ try{await h.update('Hi tell Delhi temp');assert.equal(calls,1);assert.match(h.sent.at(-1),/18 °C/);}finally{h.bot.close();}
 });

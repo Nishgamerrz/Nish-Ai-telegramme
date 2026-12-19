@@ -164,7 +164,7 @@ test('production bot works without business URLs, Docs, planner or vision; ordin
  const update=async text=>handler.handleUpdate({message:{...msg(),text}});
  try{
  await update('hello');assert.equal(calls,0);assert.match(reply,/unlock/);
- await update('/login employee-pass');await update('hello');assert.equal(calls,1);assert.match(reply,/Hello/);
+ await update('/login employee-pass');await update('Explain trees');assert.equal(calls,1);assert.match(reply,/Hello/);
  await update('/agent help me');assert.equal(calls,2);assert.match(reply,/Hello/);assert.doesNotMatch(reply,/failed/);
  await update('/remember my business note');assert.match(reply,/Saved/);await update('/memory');assert.match(reply,/my business note/);
  await update('/remind 2m call customer');assert.match(reply,/Reminder saved/);
@@ -196,7 +196,7 @@ test('chat-only production startup accepts a short chat key without owner or dis
  aiFactory:()=>({streamChat:async()=>{calls++;return{content:'Working answer'};}}),serverFactory:({botHandler})=>{handler=botHandler;return{listen:async()=>{},close:async()=>{}};},
  });
  const update=text=>handler.handleUpdate({message:{...msg(),text}});
- try{await update('/login x');assert.equal(last,'');await update('hello');assert.equal(calls,1);const answer=replies.find(s=>s.includes('Thought for'));assert.match(answer,/Thought for \d+ second/);assert.match(answer,/Working answer/);assert.doesNotMatch(answer,/Thinking…/);assert.match(last,/durable memory could not be saved/);
+ try{await update('/login x');assert.equal(last,'');await update('Explain trees');assert.equal(calls,1);const answer=replies.find(s=>s.includes('Thought for'));assert.match(answer,/Thought for \d+ second/);assert.match(answer,/Working answer/);assert.doesNotMatch(answer,/Thinking…/);assert.match(last,/durable memory could not be saved/);
  await update('/ownerlogin');assert.match(last,/Owner access is disabled/);
  }finally{await app.shutdown();}
 });

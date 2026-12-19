@@ -293,12 +293,15 @@ export function createNishAiClient({
       }
 
       if (onToolStatus) {
-        await onToolStatus({
-          name,
-          status,
-          line: formatToolStatusLine(name, status),
-          tools: toolRecords.map(({ name: n, status: s, updatedAt: u }) => ({ name: n, status: s, updatedAt: u })),
-        });
+        try{
+          await onToolStatus({
+            name,
+            status,
+            line: formatToolStatusLine(name, status),
+            tools: toolRecords.map(({ name: n, status: s, updatedAt: u }) => ({ name: n, status: s, updatedAt: u })),
+          });
+        }catch{/* Cosmetic progress reporting must not destroy the actual reply. */}
+        masterAbort.signal.throwIfAborted();
       }
     };
 
@@ -499,7 +502,7 @@ export function createNishAiClient({
                 await Promise.all(pendingAsyncCallbacks);
                 pendingAsyncCallbacks.length = 0;
               },
-              onActivity: () => {armTimer(idleTimeoutMs, "idle");onActivity?.();},
+              onActivity: () => {armTimer(idleTimeoutMs, "idle");try{const activity=onActivity?.();activity?.catch?.(()=>{});}catch{/* Activity notification is not reply execution. */}},
               signal: masterAbort.signal,
             }
           );

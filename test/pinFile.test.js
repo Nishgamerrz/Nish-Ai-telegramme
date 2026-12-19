@@ -27,7 +27,7 @@ test('Neon-compatible selected-source search and pin show only owned verified fi
   const update=(user,text)=>bot.handleUpdate({message:{...message(user),text}});
   await update(1,'Find sales in database 1');assert.equal(results.search.ok,true);assert.equal(results.pinned.ok,true);assert.equal(results.duplicate.ok,true);assert.equal(results.otherDb.ok,false);assert.equal(results.forged.ok,false);
   assert.equal(keyboards.length,1);assert.equal(keyboards[0].inline_keyboard[0][0].callback_data,`file:${id}`);assert.equal(documents.length,0);assert.ok(sourceLabels.every(label=>label==='AI_Database_1'));
-  await update(1,'Hello');assert.equal(results.pinned.ok,false);assert.equal(keyboards.length,1);
+  const beforeGreeting=results;await update(1,'Hello');assert.equal(results,beforeGreeting);assert.equal(keyboards.length,1);
   await update(2,'Find sales in database 1');assert.equal(results.pinned.ok,false);assert.equal(keyboards.length,1);
   offline=true;await update(1,'Find sales in database 1');assert.equal(results.pinned.ok,false);assert.equal(keyboards.length,1);offline=false;
   await assert.rejects(()=>app.fileCallback({from:{id:2},message:{chat:{id:2,type:'private'}},data:`file:${id}`}));
