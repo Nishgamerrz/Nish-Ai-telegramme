@@ -857,3 +857,18 @@ is required for Neon persistence; `AI_MEMORY_DATABASE_MIRROR=true` can mirror to
 configured database tiers and incurs additional writes. No deployment variables
 were changed. Enable only if AI/database usage and provider charges are acceptable.
 Execution cannot be guaranteed while Suga is suspended or providers are down.
+
+### Tool-free small talk
+Complete greetings (`hi`, `hello`, `Hiiii brooooo`), short how-are-you questions
+and thanks receive a local reply after normal authorization/admission, without
+calling AI, browsing, reading old reply attachments, generating files or running
+client tools. They are retained through the existing scoped-memory path. `/start`
+remains unchanged. A greeting prefix on a real task (`Hi tell Delhi temp`) does
+not suppress that task; new uploads still use the normal upload path. Tool guidance
+now explicitly distinguishes ordinary conversation/explanations from requests
+that need current/external data, saved/uploaded context or an action. This is not
+a universal natural-language authorization classifier or upstream tool override.
+
+Cosmetic tool-status/activity notification failures no longer discard a successful
+AI stream. Cancellation, provider/network errors and actual tool execution errors
+remain real failures; this does not guarantee external-service availability.
