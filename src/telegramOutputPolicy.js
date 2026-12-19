@@ -1,6 +1,6 @@
 // Current request plus optional app-verified immediate delivery, never saved/model-claimed history.
 export function telegramOutputPolicy(request,{recentPdfDelivered=false}={}){
- const text=String(request||'').trim().replace(/\bpdff+\b/gi,'pdf').replace(/\bpagess+\b/gi,'pages').replace(/\bfilee+\b/gi,'file').replace(/\bgivee+\b/gi,'give');
+ const text=String(request||'').trim().replace(/\bpdff+\b/gi,'pdf').replace(/\bpagess+\b/gi,'pages').replace(/\bfilee+\b/gi,'file').replace(/\bgivee+\b/gi,'give').replace(/\biamge\b/gi,'image');
  const noPdf=/\b(?:no\s+pdfs?|not\s+(?:an?\s+)?pdfs?|without\s+(?:a\s+)?pdfs?|(?:do\s+not|don't|dont|never)\s+(?:create|make|generate|send|attach|export)(?:\s+\w+){0,4}\s+pdfs?)\b/i.test(text);
  const noFiles=/\b(?:no|without)\s+(?:any\s+)?(?:files?|attachments?|downloads?)\b|\b(?:answer|reply)\s+(?:in\s+)?(?:plain\s+)?text\s+only\b|\binline\s+only\b|\b(?:do not|don't|dont|never)\s+(?:create|make|generate|send|attach|export)\s+(?:(?:any|a|the)\s+)?(?:files?|attachments?|downloads?)\b/i.test(text);
  const question=text.replace(/^(?:(?:hello+|hi+|hey+|bro+[ro]*)[,!\s]+)+/i,'');

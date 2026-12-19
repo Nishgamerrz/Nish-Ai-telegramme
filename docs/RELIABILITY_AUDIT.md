@@ -481,3 +481,15 @@ No live credentials, authenticated deployment, long-chat outage reproduction or
 original failing sunset SVG was available. Sparse illustration case remains
 unresolved beyond PR69's existing checks; no additional speculative art fixes.
 No promise of outage elimination or complete detection of arbitrary prose leaks.
+
+## PR70 immediate repeated-image investigation
+See PR70_REGRESSION_CHECK.md for message provenance, source diff review, negative
+and positive reproductions and explicit live-evidence limits. Confirmed `iamge`
+intent gap before edits; corrected narrowly. Repeated correctly spelled images
+worked locally, including real elapsed ~76s stages (three turns ~228s, real SVG
+renderer and Telegram multipart, mocked endpoints). Cannot attribute live failures
+to lag/outage/PR70 from transcript alone. Added repeated before-file SSE-error and
+after-pin error coverage, and allowlisted failure code logging without raw remote
+diagnostics. No new mutation retry, timeout increases or fake success. Full suite
+318 passed, 0 failed, 0 skipped; lint/build/diff pass. Live issue remains unresolved
+pending runtime deployment revision and matching failure-code/server evidence.
