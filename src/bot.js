@@ -477,6 +477,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             };
             let session;
             try { session = sessions?.open(config.virtualCliToken, uid, cid); } catch { /* Disabled or not authorized. */ }
+            const textFileBuffers=new Map();
             const generationAbort=new AbortController();
             const collectArtifact=(artifact,{allowCutoff=true,pinned=false}={})=>{
                 if(pinsObserved&&!pinned)return false;
@@ -507,7 +508,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             };
             const result = await withStreamRecovery((signal,activity,markOutput) => aiClient.streamChat({ messages, currentUserRequest:redact(requestPrompt).slice(-7200),signal,onActivity:activity,fileOutputRequested:outputPolicy.pdf||outputPolicy.files,
               workspaceFiles: includeFiles?boundWorkspaceFiles(workspaces.files(key)):[],
-              executeTool: call => {if(signal.aborted)return {ok:false,error:'Reply stopped'};markOutput();if(CLIENT_FILE_TOOLS.includes(call.name))return executeClientFileTool(call,{allowText:outputPolicy.files&&!outputPolicy.pdf,allowSvg:outputPolicy.pdf||outputPolicy.files,collectArtifact,redact});if(!outputPolicy.pdf&&(pdfTool(call.name)||/^(?:convert_)?svg_to_pdf$/i.test(call.name)))return {ok:false,error:'No PDF conversion was requested in the current message.'};if(capabilityQuestion)return {ok:false,error:'Answer this capability question inline; no action or file conversion was requested.'};if(LIVE_DATA_TOOLS.includes(call.name)){
+              executeTool: call => {if(signal.aborted)return {ok:false,error:'Reply stopped'};markOutput();if(CLIENT_FILE_TOOLS.includes(call.name))return executeClientFileTool(call,{allowText:outputPolicy.files&&!outputPolicy.pdf,allowSvg:outputPolicy.pdf||outputPolicy.files,collectArtifact,textFileBuffers,redact});if(!outputPolicy.pdf&&(pdfTool(call.name)||/^(?:convert_)?svg_to_pdf$/i.test(call.name)))return {ok:false,error:'No PDF conversion was requested in the current message.'};if(capabilityQuestion)return {ok:false,error:'Answer this capability question inline; no action or file conversion was requested.'};if(LIVE_DATA_TOOLS.includes(call.name)){
                 if(++liveLookups>4)return {ok:false,error:'Live-data lookup limit reached'};
                 return Promise.resolve().then(async()=>({ok:true,content:JSON.stringify(await liveDataLookup({...call,args:JSON.parse(JSON.stringify(call.args,(_key,value)=>typeof value==='string'?redact(value):value))},{signal}))})).catch(()=>({ok:false,error:'Live source unavailable or invalid. No current value verified.'}));
               }if(call.name==='search_web'){
@@ -533,7 +534,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 }
                 throw error;
               })
-              .finally(async () => { clearInterval(thinkingPulse);replyClosed = true; if (session) sessions.close(session);await previewWork; });
+              .finally(async () => { textFileBuffers.clear();clearInterval(thinkingPulse);replyClosed = true; if (session) sessions.close(session);await previewWork; });
             if (stopped||turnController.signal.aborted) return;
             await previewWork;
             if(stopped||turnController.signal.aborted)return;

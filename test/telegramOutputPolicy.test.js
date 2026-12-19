@@ -85,3 +85,7 @@ test('reported iamge typo uses the same bounded image intent without overriding 
  assert.equal(telegramOutputPolicy('Give an sunset iamge, no files').files,false);
  assert.equal(telegramOutputPolicy('Explain what this iamge shows').files,false);
 });
+test('explicit icon creation activates safe image output without requiring the word image',()=>{
+ for(const text of ['Create an gear icon','Make a settings icon','Give me a gear icon'])assert.equal(telegramOutputPolicy(text).files,true,text);
+ for(const text of ['Explain a gear icon','What is an icon?','Create a gear icon, no files'])assert.equal(telegramOutputPolicy(text).files,false,text);
+});

@@ -506,3 +506,30 @@ Repeated TXT/image/PDF actual-byte delivery and multiline/long-input/continuatio
 contract tests pass; full suite 321/0/0, lint/build clean. See
 CURRENT_REQUEST_CONTRACT.md. Confirms a real client mismatch, not proof of the
 root cause of every live SSE error; deployed runtime/provider remains unverified.
+
+## TXT handoff schema and icon-intent follow-up
+Confirmed local adapter rejected valid optional create_text_file arguments
+mediaType/append/final (read-only upstream schema at 07e05c8ca53fda7a36f80ef5fafc1d2262235108).
+Regression failed before changes: 1 pass/1 fail. Added validated text MIME support
+and per-generation-turn chunk assembly, bounded to 15k explicit chunks, 180k held
+characters and four pending files. No pending file sent; state cleared on every
+generation exit. Reject overwrite, missing initial chunk, type changes, unsafe
+formats and excess arguments; preserve earlier accepted chunks on failure.
+Existing one-shot and artifact/signature limits remain. Redaction/validation run
+before actual collection. Icon/illustration/drawing intent now enables requested
+outputs without requiring the word image. No permission broadening for questions,
+no-files requests, PDFs, host execution or private reads.
+
+Reported TXT phrases tested through real handoff/continuation flow, exact he
+attachment bytes and repeated same-chat requests. Gear-icon request tested through
+actual SVG->PNG rendering. Pending/final and subsequent-turn failure isolation,
+MIME/filename restrictions and total-chunk quotas covered. Full suite **329 passed,
+0 failed, 0 skipped**; lint/build/diff pass.
+
+Important evidence limit: current upstream ordinarily executes text tools on its
+server, not through Telegram handoffs. These tests reproduce real local defects
+but do not establish that the pasted live TXT failure used a handoff. No API
+provider credentials/runtime trace/deployed version was available; genuine SSE
+error and no-artifact provider responses can still occur. The prior current-turn
+contract repair remains present; no new blind retries, file inference from prose,
+fixed-artwork fallback or invented success. Only Telegram repo edited.

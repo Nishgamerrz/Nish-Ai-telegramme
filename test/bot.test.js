@@ -843,3 +843,44 @@ it('specific known AI failure messages survive final Telegram error presentation
   try{await h.update('Broo give an sunset image');assert.equal(h.edits.at(-1),message);assert.equal(h.documents.length,0);assert.equal(h.calls.length,1);}finally{h.bot.close();}
  }
 });
+it('reported TXT wording accepts real schema text handoffs and uploads exact he bytes across repeated requests',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let rounds=0;
+ const client=createNishAiClient({apiUrl:'https://example.test/api',apiToken:'fixture',fetchImpl:async(_url,init)=>{
+  const payload=JSON.parse(init.body);rounds++;
+  const event=rounds%2===1?{type:'handoff',continuation:[{role:'assistant',content:'create requested file'}],calls:[{callId:'text',name:'create_text_file',args:{filename:'he.txt',content:'he',mediaType:'text/plain',append:false,final:true}}]}:{type:'done'};
+  if(rounds%2===0)assert.equal(payload.clientToolResults[0].ok,true);
+  return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
+ }});
+ const h=harness(args=>client.streamChat(args));
+ try{
+  for(const [i,text] of ['Can you create an txt fiel written he','Can u write an txt file written he'].entries()){
+   await h.update(text);assert.equal(h.documents.length,i+1);assert.equal(h.documents[i].name,'he.txt');assert.equal(h.documents[i].bytes.toString(),'he');assert.match(h.edits.at(-1),/Attached: he.txt/);
+  }
+ }finally{h.bot.close();}
+});
+it('ordered text handoff chunks persist only through this turn and never send incomplete bytes',async()=>{
+ const h=harness(async args=>{
+  assert.equal((await args.executeTool({name:'create_text_file',args:{filename:'part.txt',content:'hel',final:false}})).ok,true);
+  assert.equal(h.documents.length,0);
+  assert.equal((await args.executeTool({name:'create_text_file',args:{filename:'part.txt',content:'lo',append:true}})).ok,true);
+  return {content:'Created requested text'};
+ });
+ try{await h.update('Create a text file');assert.equal(h.documents[0].bytes.toString(),'hello');}finally{h.bot.close();}
+});
+it('a failed pending-text turn cannot supply chunks to the next request in the same chat',async()=>{
+ let round=0;
+ const {NishAiError}=await import('../src/nishAiClient.js');
+ const h=harness(async args=>{
+  if(++round===1){assert.equal((await args.executeTool({name:'create_text_file',args:{filename:'a.txt',content:'private unfinished',final:false}})).ok,true);throw new NishAiError('The response stopped.',{code:'STREAM_ERROR'});}
+  assert.equal((await args.executeTool({name:'create_text_file',args:{filename:'a.txt',content:'tail',append:true}})).ok,false);return {content:'No completed file'};
+ });
+ try{await h.update('Create a txt file');await h.update('Create a txt file');assert.equal(h.documents.length,0);}finally{h.bot.close();}
+});
+it('Create an gear icon allows a genuine SVG tool result to reach rendered PNG delivery',async()=>{
+ const h=harness(async args=>{
+  assert.equal(args.fileOutputRequested,true);
+  const result=await args.executeTool({name:'create_svg_image',args:{filename:'gear.svg',svg:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><path fill="#334455" d="M60 20h80v30h40v100h-40v30H60v-30H20V50h40Z"/><circle cx="100" cy="100" r="30" fill="white"/></svg>'}});
+  assert.equal(result.ok,true);return {content:'Generated icon'};
+ });
+ try{await h.update('Create an gear icon');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'gear.png');assert.equal(h.documents[0].bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');}finally{h.bot.close();}
+});
