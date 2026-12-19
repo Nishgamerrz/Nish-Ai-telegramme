@@ -973,3 +973,22 @@ See [the contract repair and reproduction](docs/CURRENT_REQUEST_CONTRACT.md).
 Tests cover actual text bytes, pinned image/PDF rendering and repeated same-chat
 requests using a contract-aware API fixture. This does not claim live deployment
 verification or eliminate real provider errors/no-artifact responses.
+
+### Text-handoff schema compatibility and icons
+Explicit icon/illustration/drawing requests now activate file handling, including
+“Create an gear icon” and “Give me a gear icon”. Instructional questions, no-files
+constraints and existing saved-file routing remain unchanged.
+
+When an API actually emits a client `create_text_file` handoff, the adapter now
+accepts optional `mediaType`, `append` and `final` fields instead of rejecting
+valid schema keys. Pending chunks stay in this turn's bounded RAM state (four
+unfinished files, 180,000 characters aggregate, 15,000 per explicit chunk), and
+are cleared when generation exits. Only final assembled validated content becomes
+an attachment; MIME changes, missing first chunks and uncertain overwrite attempts
+fail without replacing accepted chunks. Existing one-shot limits still apply.
+
+Current upstream normally executes its file tools server-side. This compatibility
+fix is for actual client handoffs; it does not register new server tools, parse
+narrated calls as execution, or prove a live no-artifact response was a handoff.
+Server artifact/pin delivery remains supported. Provider errors cannot honestly
+be converted into successful files or eliminated by removing authorization checks.
