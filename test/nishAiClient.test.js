@@ -412,3 +412,8 @@ it('status callback cancellation is still honored rather than swallowed as a cos
  const client=createNishAiClient({apiUrl:'https://example.test/ai',apiToken:'fixture',fetchImpl:async()=>sseResponse([{type:'handoff',continuation:[{role:'assistant',content:'tools'}],calls:[{callId:'t',name:'search_web',args:{query:'trees'}}]}])});
  await assert.rejects(()=>client.streamChat({messages:[{role:'user',content:'Find trees'}],signal:controller.signal,onToolStatus:async()=>{controller.abort();throw new Error('status update cancelled');},executeTool:async()=>{executed++;return {ok:true,content:'not allowed after cancel'};}}));assert.equal(executed,0);
 });
+it('pin events cannot download or deliver files on an ordinary no-file turn',async()=>{
+ let reads=0,selected=0,artifacts=0;
+ const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async()=>{reads++;throw new Error('must not download');},fetchImpl:async()=>sseResponse([{type:'pinned_files',files:[{id:'x',filename:'x.txt',mimeType:'text/plain',byteLength:1,downloadUrl:'/api/ai-artifacts/x'}]},{type:'content',delta:'Inline answer'},{type:'done'}])});
+ const result=await client.streamChat({messages:[{role:'user',content:'Explain trees'}],onPinnedFiles:()=>selected++,onArtifact:()=>artifacts++});assert.equal(reads,0);assert.equal(selected,0);assert.equal(artifacts,0);assert.equal(result.content,'Inline answer');
+});

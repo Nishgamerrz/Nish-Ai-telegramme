@@ -144,7 +144,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
   botInfo = { id: null, username: "" } }) {
   const transport=telegram;
   telegram={...transport};
-  for(const [method,index] of [['sendMessage',3],['editMessageText',4],['sendDocument',4],['downloadFile',2],['deleteMessage',2],['answerCallbackQuery',2]]){
+  for(const [method,index] of [['sendMessage',3],['editMessageText',4],['sendDocument',4],['sendPhoto',4],['downloadFile',2],['deleteMessage',2],['answerCallbackQuery',2]]){
     if(!transport[method])continue;
     telegram[method]=(...args)=>withReplyDeadline(signal=>{
       const options=args[index]||{};
@@ -422,7 +422,7 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             let lastEdit = 0;
             let content = "";
             let lines = [];
-            let skippedArtifacts = false,pdfCount=0,artifactBytes=0;
+            let skippedArtifacts = false,pdfCount=0,artifactBytes=0,pinsObserved=false;
             const artifacts = [];
             ownedArtifacts = artifacts;
             activeArtifacts.add(artifacts);
@@ -477,7 +477,8 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             let session;
             try { session = sessions?.open(config.virtualCliToken, uid, cid); } catch { /* Disabled or not authorized. */ }
             const generationAbort=new AbortController();
-            const collectArtifact=artifact=>{
+            const collectArtifact=(artifact,{allowCutoff=true,pinned=false}={})=>{
+                if(pinsObserved&&!pinned)return false;
                 if(replyClosed||turnController.signal.aborted)return false;
                 if (String(artifact.filename).endsWith(".design.json")) return false;
                 if(!outputPolicy.pdf&&(/\.pdf$/i.test(String(artifact.filename))||artifact.mediaType==='application/pdf'||(artifact.encoding==='base64'&&Buffer.from(String(artifact.content||'').slice(0,16),'base64').subarray(0,5).toString()==='%PDF-'))){return false;}
@@ -492,10 +493,10 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                 if(svgPage){try{validateSvg(file.buffer.toString('utf8'));}catch{file.buffer.fill(0);skippedArtifacts=true;return false;}}
                 // Tool calls often reuse page.svg; identify retransmissions by bytes, not names.
                 if(svgPage&&artifacts.some(a=>a.mediaType==='image/svg+xml'&&a.buffer.equals(file.buffer))){file.buffer.fill(0);return false;}
-                if (file && file.buffer.length <= 900000 &&artifactBytes+file.buffer.length<=3000000&&
+                if (file && file.buffer.length <= 2*1024*1024 &&artifactBytes+file.buffer.length<=3000000&&
                     (svgPage||!artifacts.some(a => a.filename === file.filename))){
                   artifacts.push(file);artifactBytes+=file.buffer.length;
-                  if(svgPage&&outputPolicy.requestedPages<=12&&artifacts.filter(f=>f.mediaType==='image/svg+xml').length===outputPolicy.requestedPages){
+                  if(allowCutoff&&svgPage&&outputPolicy.requestedPages<=12&&artifacts.filter(f=>f.mediaType==='image/svg+xml').length===outputPolicy.requestedPages){
                     generationAbort.abort(new NishAiError('The requested SVG page set has been collected.',{code:'PDF_PAGES_READY'}));
                   }
                   return true;
@@ -514,7 +515,9 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
               }return call.name==='pin_file'?pinFile(call.args):call.name==='search_database_files'&&business?.searchDatabaseFiles?searchDatabaseFiles(call.args):call.name==='load_database_file'&&business?.loadDatabaseFile?loadDatabaseFile(call.args):call.name==='send_saved_file'&&business?.sendSavedFile?deliverSavedFile(call):call.name==='recall_chat_memory'&&business?.recall?Promise.resolve().then(()=>({ok:true,content:business.recall(message,call.args)})).catch(()=>({ok:false,error:'Memory recall unavailable or invalid query'})):virtualCli && session ? virtualCli.execute(session,call) : { ok:false, error:"CLI disabled or unauthorized; uploaded text is included in workspaceFiles context." };},
               onContent: async value => { if (replyClosed||signal.aborted) return;activity();if(String(value||'').trim())markOutput();content = (outputPolicy.pdf||outputPolicy.files)?'Preparing the requested file. Delivery is not confirmed yet.':presentLive(inlineReplyWithoutPdfClaims(redact(value),requestPrompt)); partialReply=content; await preview(); },
               onToolStatus: async event => { if (replyClosed||signal.aborted) return; activity();if(event.tools?.length)markOutput(); lines = (event.tools || []).filter(t=>outputPolicy.pdf||!pdfTool(t.name)).slice(-8).map(t => formatToolStatusLine(redact(t.name), t.status)); await preview(); },
-              onArtifact: artifact => {if(replyClosed||signal.aborted)return;activity();markOutput();collectArtifact(artifact);},
+              onPinnedFiles:()=>{if(replyClosed||signal.aborted)return;pinsObserved=true;for(const file of artifacts)file.buffer.fill(0);artifacts.length=0;artifactBytes=0;pdfCount=0;},
+              onArtifactDeliveryError:()=>{skippedArtifacts=true;},
+              onArtifact: (artifact,meta) => {if(replyClosed||signal.aborted||(pinsObserved&&!meta?.pinned))return;activity();markOutput();collectArtifact(artifact,{allowCutoff:meta?.pinned===true,pinned:meta?.pinned===true});},
             }), { signal:AbortSignal.any([turnController.signal,generationAbort.signal]),idleMs:config.requestIdleTimeoutMs||45000,totalMs:(outputPolicy.pdf||outputPolicy.files)?fileGenerationTimeoutMs(config):replyTimeoutMs(config),
               retrySafe:safeRecoveryRequest(requestPrompt)&&!message.document&&!message.photo&&!message.voice&&!message.audio&&!message.video&&!message.reply_to_message,
               onRetry:async()=>{content='Reconnecting to the AI…';lastEdit=0;await preview();content='';},
@@ -568,7 +571,11 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
                   if(stopped||turnController.signal.aborted)return;
                   const digest=createHash('sha256').update(output.buffer).digest('hex');
                   if(deliveredHashes.has(digest))continue;
-                  await telegram.sendDocument(cid, output.filename, output.buffer, "", {mediaType:output.mediaType,signal:turnController.signal});
+                  if(['image/png','image/jpeg'].includes(output.mediaType)){
+                    const {default:sharp}=await import('sharp');await sharp(output.buffer,{limitInputPixels:4000000}).metadata();
+                  }
+                  const sendOutput=['image/png','image/jpeg'].includes(output.mediaType)&&telegram.sendPhoto?telegram.sendPhoto:telegram.sendDocument;
+                  await sendOutput(cid, output.filename, output.buffer, "", {mediaType:output.mediaType,signal:turnController.signal});
                   deliveredHashes.add(digest);sourceHashes.add(sourceHash);deliveredNames.push(output.filename);if(output.mediaType==='application/pdf')deliveredPdfs++;
                   if(business?.savedFiles){try{await business.savedFiles.save(message,{filename:output.filename,buffer:output.buffer});}catch{await send('File delivered, but it could not be saved for later download (storage/quota limit).');}}
                 }
@@ -579,17 +586,18 @@ export function createBotHandler({ config, workspaces = createWorkspaces(), sess
             }
             if(stopped||turnController.signal.aborted)return;
             const fileDeliveryFailed=(skippedArtifacts&&deliveredNames.length===0)||(outputPolicy.pdf&&deliveredPdfs===0)||(outputPolicy.files&&deliveredNames.length===0);
-            if(fileDeliveryFailed&&pageCountMismatch)answer=`Thought for ${duration}\n\nThe returned PDF did not match your requested ${outputPolicy.requestedPages} pages, so it was not delivered as a completed document. No matching PDF delivery is confirmed.`;
+            if(fileDeliveryFailed&&pinsObserved)answer=`Thought for ${duration}\n\nNo selected file delivery is confirmed. Selection was empty or a selected file could not be downloaded, validated or sent.`;
+            else if(fileDeliveryFailed&&pageCountMismatch)answer=`Thought for ${duration}\n\nThe returned PDF did not match your requested ${outputPolicy.requestedPages} pages, so it was not delivered as a completed document. No matching PDF delivery is confirmed.`;
             else if(fileDeliveryFailed&&outputPolicy.pdf&&!artifacts.length)answer=`Thought for ${duration}\n\nNo PDF was delivered. The AI returned text without a PDF file or a complete set of SVG page artifacts. A description or download link is not a generated file.`;
             else if(fileDeliveryFailed&&outputPolicy.files&&!artifacts.length)answer=`Thought for ${duration}\n\nNo requested file was delivered. The AI returned text without a supported file artifact. A filename or placeholder description is not a download.`;
             else if(fileDeliveryFailed)answer=`Thought for ${duration}\n\nThe returned file could not be rendered or delivered. No file delivery is confirmed. Please try a simpler self-contained SVG or regenerate the document.`;
-            else if(deliveredNames.length){if(outputPolicy.pdf)answer=`Thought for ${duration}\n\n${assembledPages?'Combined the SVG pages into one PDF.':'PDF delivery completed.'}`;answer+=`\n\nAttached: ${deliveredNames.join(', ')}`;}
+            else if(deliveredNames.length){if(pinsObserved||deliveredNames.some(name=>/\.(?:png|jpe?g)$/i.test(name)))answer=`Thought for ${duration}\n\nFile delivery completed.`;else if(outputPolicy.pdf)answer=`Thought for ${duration}\n\n${assembledPages?'Combined the SVG pages into one PDF.':'PDF delivery completed.'}`;answer+=`\n\nAttached: ${deliveredNames.join(', ')}`;}
             const chunks = chunkTelegramMessage(answer);
             await telegram.editMessageText(cid, status.message_id, chunks[0])
               .catch(() => telegram.sendMessage(cid, chunks[0]));
             for (const chunk of chunks.slice(1)) await telegram.sendMessage(cid, chunk);
 
-            if(business?.savedFiles&&!pinnedFiles.size&&!deliveredNames.length&&(outputPolicy.pdf||outputPolicy.saved||outputPolicy.files)){
+            if(!pinsObserved&&business?.savedFiles&&!pinnedFiles.size&&!deliveredNames.length&&(outputPolicy.pdf||outputPolicy.saved||outputPolicy.files)){
               const linked=business.savedFiles.list(message).filter(file=>(!/\.pdf$/i.test(file.filename)||outputPolicy.pdf||outputPolicy.saved)&&answer.toLowerCase().includes(file.filename.toLowerCase()));
               if(linked.length)await send('Open a saved file:',{reply_markup:fileButtons(linked)});
             }

@@ -47,24 +47,26 @@ export function boundWorkspaceFiles(files) {
   return out;
 }
 export function artifactToTelegramBuffer(artifact) {
-  if (!artifact || typeof artifact.content !== 'string' || artifact.content.length > 900000 || typeof artifact.filename !== 'string') return null;
+  if (!artifact || typeof artifact.content !== 'string' || artifact.content.length > 2796204 || typeof artifact.filename !== 'string') return null;
   const filename = sanitizeWorkspacePath(artifact.filename);
   if (filename.endsWith('.design.json')) return null;
   const ext=getExtension(filename),declared=String(artifact.mediaType||guessMediaType(filename)).split(';')[0].trim().toLowerCase();
   const mediaType=ext==='svg'&&['image/svg+xml','text/plain','application/octet-stream'].includes(declared)?'image/svg+xml':ext==='pdf'&&declared==='application/octet-stream'?'application/pdf':OFFICE_MIMES[ext]&&declared==='application/octet-stream'?OFFICE_MIMES[ext]:declared;
   const isOffice=Boolean(OFFICE_MIMES[ext]&&mediaType===OFFICE_MIMES[ext]);
+  const isImage=(ext==='png'&&mediaType==='image/png')||(['jpg','jpeg'].includes(ext)&&mediaType==='image/jpeg');
   const isPdf=ext==='pdf'&&mediaType==='application/pdf',isSvg=ext==='svg'&&mediaType==='image/svg+xml';
-  if(!isPdf&&!isSvg&&!isOffice&&!(textExtension(ext)&&(/^text\/[a-z0-9.+-]+$/.test(mediaType)||['application/json','application/xml','application/javascript','application/sql'].includes(mediaType))))return null;
+  if(!isPdf&&!isSvg&&!isOffice&&!isImage&&!(textExtension(ext)&&(/^text\/[a-z0-9.+-]+$/.test(mediaType)||['application/json','application/xml','application/javascript','application/sql'].includes(mediaType))))return null;
   const encoding=artifact.encoding||'utf8';let content=artifact.content,decoded;
   if(encoding==='base64'){
     content=content.replace(/[ \t\r\n]/g,'');
     if(!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(content))return null;
     decoded=Buffer.from(content,'base64');
-    if(!isPdf&&!isOffice){try{content=new TextDecoder('utf-8',{fatal:true}).decode(decoded);}catch{decoded.fill(0);return null;}decoded.fill(0);decoded=null;}
-  }else if(isPdf||isOffice||!['utf8','utf-8'].includes(encoding))return null;
-  if(!isPdf&&!isOffice&&(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(content)||/^(?:%PDF-|PK\x03\x04|\x89PNG|GIF8|\x7fELF|MZ)/.test(content)))return null;
-  const buffer=(isPdf||isOffice)?decoded:Buffer.from(cleanGeneratedText(content),'utf8');
-  if(!buffer.length||buffer.length>900000||(isPdf&&buffer.subarray(0,5).toString()!=='%PDF-')){buffer.fill(0);return null;}
+    if(!isPdf&&!isOffice&&!isImage){try{content=new TextDecoder('utf-8',{fatal:true}).decode(decoded);}catch{decoded.fill(0);return null;}decoded.fill(0);decoded=null;}
+  }else if(isPdf||isOffice||isImage||!['utf8','utf-8'].includes(encoding))return null;
+  if(!isPdf&&!isOffice&&!isImage&&(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(content)||/^(?:%PDF-|PK\x03\x04|\x89PNG|GIF8|\x7fELF|MZ)/.test(content)))return null;
+  const buffer=(isPdf||isOffice||isImage)?decoded:Buffer.from(cleanGeneratedText(content),'utf8');
+  if(!buffer.length||buffer.length>((isPdf||isOffice||isImage)?2*1024*1024:900000)||(isPdf&&buffer.subarray(0,5).toString()!=='%PDF-')){buffer.fill(0);return null;}
+  if(isImage&&!(mediaType==='image/png'?buffer.subarray(0,8).toString('hex')==='89504e470d0a1a0a':buffer.subarray(0,3).toString('hex')==='ffd8ff')){buffer.fill(0);return null;}
   if(isOffice&&buffer.subarray(0,4).toString('hex')!=='504b0304'){buffer.fill(0);return null;}
   if(isSvg&&(!/<(?:[A-Za-z_][\w.-]*:)?svg[\s>]/i.test(content)||/<script|<foreignObject|\bon\w+\s*=|javascript:/i.test(content))){buffer.fill(0);return null;}
   return { filename,mediaType,buffer };
