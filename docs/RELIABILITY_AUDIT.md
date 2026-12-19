@@ -428,3 +428,14 @@ Added actual downloader-to-renderer-to-multipart fixture integration plus stalle
 transfer cancellation/resource/chunk cleanup. No invented new schema or relaxed
 origin/ownership checks. Full suite 300 passed, 0 failed, 0 skipped; lint/build pass.
 See PINNED_DELIVERY_AUDIT.md for exact evidence and the remaining contract blocker.
+
+## Current inline pin contract fixed
+New upstream source at ada80e9d81f1cccdbb06cc4d2e9e0257f6670cfa does ship pins.
+It uses mediaType and matching inline artifact bytes for ordinary files, not the
+previous assumed mimeType + mandatory URL contract. Fixed selection by ID plus
+exact filename/type/UTF-8 or decoded byte length; bounded per-turn cache, conflict
+and encoding rejection, no invented downloads. Existing SVG renderer/fonts and
+photo transport reused. Provider 503 retains safe explicit upstream status.
+304 tests passed, 0 failed, 0 skipped; lint/build clean. Source and end-to-end
+fixture verified, no live deployed authenticated SSE/Telegram verification.
+See the top of PINNED_DELIVERY_AUDIT.md; older absent-event findings are historical.

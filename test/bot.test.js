@@ -825,3 +825,9 @@ it('client file handoffs cannot add unselected artifacts after a pin selection',
  const h=harness(args=>client.streamChat(args));
  try{await h.update('Create a txt file about trees');assert.equal(h.documents.length,1);assert.equal(h.documents[0].name,'selected.txt');}finally{h.bot.close();}
 });
+it('an actual provider 503 preserves its safe upstream status instead of disguising it as a file-delivery error',async()=>{
+ const {createNishAiClient}=await import('../src/nishAiClient.js');let calls=0;
+ const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',fetchImpl:async()=>{calls++;return new Response('{}',{status:503,headers:{'content-type':'application/json'}});}});
+ const h=harness(args=>client.streamChat(args));
+ try{await h.update('Can you create an image of sunset');assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/503/);assert.match(h.edits.at(-1),/upstream service failure/i);assert.doesNotMatch(h.edits.at(-1),/File delivery completed|No selected/);assert.ok(calls<=2);}finally{h.bot.close();}
+});

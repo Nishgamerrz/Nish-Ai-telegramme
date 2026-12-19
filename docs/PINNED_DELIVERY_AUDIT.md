@@ -1,3 +1,66 @@
+# Current contract correction: inline pins
+
+The findings below labelled historical refer to earlier source revisions, not
+the current API. The latest read-only inspection of `functions/api/ai-chat.js`
+at upstream main `ada80e9d81f1cccdbb06cc4d2e9e0257f6670cfa` **does contain**
+`pin_file_for_delivery` and `pinned_files`. No upstream edits were made.
+
+## Actual source schema
+
+```json
+{"type":"artifact","artifact":{"id":"<UUID>","filename":"sunset.svg","mediaType":"image/svg+xml","content":"<svg ...>...</svg>"}}
+{"type":"pinned_files","files":[{"id":"<same UUID>","filename":"sunset.svg","mediaType":"image/svg+xml","byteLength":1234}]}
+```
+
+`1234` above is illustrative; actual byteLength is the exact encoded UTF-8 length,
+not JavaScript character count. Binary artifacts use canonical base64 `content`
+and `encoding: "base64"`; byteLength is the decoded byte length. Ordinary files
+have **no downloadUrl**. Only secure stored PDFs have a verified private download
+reference. The direct API prompt explicitly says ordinary artifacts are not saved
+on the server. Tool input is `artifact_ids` (1–20 artifact UUIDs returned in this
+exact request). The request registry validates file metadata, rejects conflicting
+ID reuse, and emits pins only for previously emitted registered artifacts.
+
+## Root cause and repair
+
+The older Telegram adapter assumed the proposed `mimeType` + mandatory downloadUrl
+schema. Real SVG pins use `mediaType` and inline bytes; therefore every such pin
+failed the old URL/metadata validator, resulting in the user's “No selected file
+delivery is confirmed” message. Repair: normalize mediaType (retain legacy
+mimeType alias), retain bounded inline artifacts by ID for the current turn,
+match filename/type/exact byte length, reject conflicting IDs and malformed
+base64/encoding, then pass selected content into existing validation/rendering.
+Only download when inline content is absent and a validated download URL exists.
+Never guess a URL for an inline artifact. Cache references are cleared on exit;
+selection and content bounds remain enforced across continuation rounds.
+
+Bot bounds are deliberately stricter than upstream: 12 pins and 3 MB total,
+2 MiB per artifact, plus 900,000-character inline event admission and current
+format/page/count constraints. Unsupported/oversized selections fail honestly.
+The no-pin legacy fallback remains. Duplicate IDs do not send twice. SVG photo
+rendering reuses existing sharp and bundled fonts, and receipt says sunset.png.
+A real upstream 503 now retains its safe status and upstream-failure explanation;
+no mutation retry, fake fallback success or provider availability guarantee added.
+
+## Validation and limits of evidence
+
+Full suite: **304 passed, 0 failed, 0 skipped**; lint/build/diff clean. Added the
+user's sunset request with actual current-schema inline SVG/pin fixtures through
+bot -> renderer -> Telegram photo multipart (no artifactReader download allowed).
+Added ID/name/type/byte mismatches, missing content, conflicting ID, invalid
+encoding, Unicode UTF-8 length, base64, dedup, stored-reference mediaType and real
+HTTP-503 failure receipt tests. Existing proposed-download fixtures still pass.
+
+These are source/fixture checks, **not live authenticated deployment verification**.
+No real credentials or live Telegram sends were used. Stored PDF account-owner
+authentication still needs deployment validation; do not weaken origin guards or
+forward browser sessions to mask that gap. The previous connection checks were
+blocked, and this sandbox permits outbound hosts only for GitHub/package access.
+
+---
+
+# Historical audit (superseded contract findings)
+
 # Telegram pinned delivery compatibility audit
 
 ## Upstream contract checked read-only
