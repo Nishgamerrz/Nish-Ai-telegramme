@@ -13,21 +13,34 @@ export function validatePinnedFile(file,apiUrl){
 export async function downloadPinnedFile(file,{apiUrl,apiToken,signal,resolve=lookup,transport=request}={}){
  const url=validatePinnedFile(file,apiUrl),controller=new AbortController();
  const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
- const timer=setTimeout(abort,8000);
+ const timer=setTimeout(abort,8000),chunks=[];
+ let req,res,onTransferAbort;
  try{
   controller.signal.throwIfAborted();
   const addresses=await Promise.race([resolve(url.hostname,{all:true,verbatim:true}),new Promise((_,reject)=>{if(controller.signal.aborted)reject(new Error('Aborted'));else controller.signal.addEventListener('abort',()=>reject(new Error('Aborted')),{once:true});})]);
   if(!addresses.length||addresses.some(a=>!publicIPv4(a.address)))throw new Error('Blocked address');
+  controller.signal.throwIfAborted();
   const buffer=await new Promise((done,fail)=>{
-   const req=transport(url,{method:'GET',agent:false,signal:controller.signal,headers:{Authorization:`Bearer ${apiToken}`,Accept:file.mimeType,'Accept-Encoding':'identity'},lookup:(_host,options,cb)=>cb(null,...(options?.all?[[{address:addresses[0].address,family:4}]]:[addresses[0].address,4]))},res=>{
+   // Reject directly on cancellation, including transports that fail to emit a
+   // request error on abort. Do not leave the response/body alive after failure.
+   onTransferAbort=()=>{fail(new Error('Aborted'));res?.destroy();req?.destroy?.();};
+   controller.signal.addEventListener('abort',onTransferAbort,{once:true});
+   req=transport(url,{method:'GET',agent:false,signal:controller.signal,headers:{Authorization:`Bearer ${apiToken}`,Accept:file.mimeType,'Accept-Encoding':'identity'},lookup:(_host,options,cb)=>cb(null,...(options?.all?[[{address:addresses[0].address,family:4}]]:[addresses[0].address,4]))},response=>{
+    res=response;
+    if(controller.signal.aborted){res.destroy();fail(new Error('Aborted'));return;}
     const type=String(res.headers['content-type']||'').split(';')[0].trim().toLowerCase();
     if(res.statusCode!==200||type!==file.mimeType.toLowerCase()||Number(res.headers['content-length'])>file.byteLength||(res.headers['content-encoding']&&res.headers['content-encoding']!=='identity')){res.destroy();fail(new Error('Invalid download'));return;}
-    let size=0;const chunks=[];
-    res.on('data',chunk=>{size+=chunk.length;if(size>file.byteLength){res.destroy();fail(new Error('Download limit'));}else chunks.push(chunk);});
+    let size=0;
+    res.on('data',chunk=>{size+=chunk.length;if(size>file.byteLength){res.destroy();fail(new Error('Download limit'));}else chunks.push(Buffer.from(chunk));});
     res.on('error',fail);res.on('aborted',()=>fail(new Error('Download interrupted')));res.on('end',()=>size===file.byteLength?done(Buffer.concat(chunks)):fail(new Error('Wrong length')));
    });req.on('error',fail);req.end();
   });
-  try{return {filename:file.filename,mediaType:file.mimeType,encoding:'base64',content:buffer.toString('base64')};}finally{buffer.fill(0);}
+  try{controller.signal.throwIfAborted();return {filename:file.filename,mediaType:file.mimeType,encoding:'base64',content:buffer.toString('base64')};}finally{buffer.fill(0);}
  }catch{throw new Error('Selected file download blocked or unavailable');}
- finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);controller.abort();}
+ finally{
+  clearTimeout(timer);signal?.removeEventListener('abort',abort);
+  if(onTransferAbort)controller.signal.removeEventListener('abort',onTransferAbort);
+  controller.abort();res?.destroy();req?.destroy?.();
+  for(const chunk of chunks)chunk.fill(0);
+ }
 }

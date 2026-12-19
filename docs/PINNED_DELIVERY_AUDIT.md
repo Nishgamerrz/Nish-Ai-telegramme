@@ -78,3 +78,39 @@ The upstream agent must ship a compatible pin event and a download route usable
 by the bot's credentials (or a reviewed signed same-origin contract). Then verify
 real deployed ownership, expiry, cancellation, byte/MIME correctness and Telegram
 photo/document delivery. Fixture tests here do not prove live API/provider access.
+
+## Reverification after PR66
+
+Repository evidence confirmed before new edits:
+- PR66 is **MERGED**, merge commit
+  `686c3ce3f5856ef86295c8af1576cedd4f5a0ec9`.
+- This follow-up branch starts at that merge commit. `src/pinnedDownloads.js`,
+  pin-event consumption, photo transport, renderer integration and tests are
+  tracked there; the initial working tree was clean. Prior work was not lost.
+  “No Changes” against the merged base does not mean those files are missing.
+
+Read-only recheck still returned upstream main
+`50d3bcf23431c0263d5f3887d3c0bdc374803df8`. `ai-chat.js` was inspected on all twelve
+visible upstream branches, including main; neither pin symbol was present.
+This is evidence about remotely visible code only, not the companion agent's
+unpublished local commits. A companion commit/PR reference is needed to reconcile
+the claimed new implementation with the code visible here. No upstream changes
+were made and no upstream branches were checked out or pushed.
+
+A direct TLS request to the configured default deployed API URL failed with
+`curl` SSL_ERROR_SYSCALL; the page-fetch tool also failed. The sandbox's outbound
+host policy excludes that deployment host. No authenticated deployed SSE response
+was obtained, so **the real deployed pinned_files schema remains unverified**.
+The JSON schema supported in this repo is still the supplied proposed contract,
+not a newly verified live contract. No credentials were requested, read or used.
+
+Follow-up hardening directly rejects stalled downloads on cancellation even when
+a transport fails to emit an abort error, destroys response/request resources on
+all exits, and clears owned chunk copies without mutating transport-owned buffers.
+The added end-to-end fixture runs SSE selection through the actual guarded binary
+downloader, SVG/font rendering and Telegram multipart transport. It checks PNG
+photo bytes, text document bytes, MIME/filenames, two-file delivery, unauthorized
+response failure, no delivery claims on failure and signed URL/credential privacy.
+This closes a test-coverage gap; it does not substitute for live integration.
+
+Validation: full suite **300 passed, 0 failed, 0 skipped**; lint/build/diff pass.
