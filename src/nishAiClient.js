@@ -47,11 +47,29 @@ export function formatToolStatusLine(name, state) {
   return `Tool: ${safeName} — ${displayState}`;
 }
 
+// Buffer JSON objects until complete so streamed tool envelopes cannot expose args.
+function withoutToolEnvelopes(text){
+ let output='',start=-1,depth=0,quoted=false,escaped=false;
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(start<0){if(c==='{'){start=i;depth=1;quoted=false;escaped=false;}else output+=c;continue;}
+  if(quoted){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}
+  if(c==='"')quoted=true;else if(c==='{')depth++;else if(c==='}'&&!--depth){
+   const object=text.slice(start,i+1);
+   if(!/"(?:tool_calls|function_call)"\s*:/.test(object)&&!(/"name"\s*:/.test(object)&&/"arguments"\s*:/.test(object)))output+=object;
+   start=-1;
+  }
+ }
+ return output;
+}
 export function stripResidualModelMarkup(text) {
-  return String(text || "")
-    .replace(/<tool_call\b[\s\S]*?<\/tool_call\s*>/gi, "")
-    .replace(/<｜DSML｜[\s\S]*?<\/｜DSML｜[^>]*>/gi, "")
-    .replace(/<\/?(?:tool_call|｜DSML｜[^>]*)>/gi, "");
+  return withoutToolEnvelopes(String(text || "")
+    .replace(/<(tool_call|tool_calls|function_call|function_calls|invoke|antml:invoke|antml:function_calls)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<｜DSML｜function_calls\b[\s\S]*?<\/｜DSML｜function_calls\s*>/gi, "")
+    // Keep unclosed protocol blocks private while the provider is still streaming.
+    .replace(/<(?:tool_calls?|function_calls?|invoke|antml:invoke|antml:function_calls|｜DSML｜)[^>]*(?:>[\s\S]*)?$/gi, "")
+    .replace(/<[^>]*$/g, "")
+    );
 }
 
 function parseRetryAfter(headerValue) {
@@ -266,7 +284,7 @@ export function createNishAiClient({
       masterAbort.abort(new Error("AI request total timeout"));
     }, totalTimeoutMs);
 
-    let fullContent = "";
+    let fullContent = "",rawContent="",checkpointRawContent="";
     let checkpointContent = "";
     const requestStartContent = "";
 
@@ -489,12 +507,13 @@ export function createNishAiClient({
                   break;
 
                 case "checkpoint":
-                  checkpointContent = fullContent;
+                  checkpointContent = fullContent;checkpointRawContent=rawContent;
                   break;
 
                 case "reset": {
                   const scope = event.scope;
                   fullContent = scope === "request" ? requestStartContent : checkpointContent;
+                  rawContent=scope === "request" ? "" : checkpointRawContent;
                   const resetSnapshot = fullContent;
                   enqueueCallback(async () => {
                     await onContent?.(resetSnapshot, { reset: true });
@@ -508,7 +527,8 @@ export function createNishAiClient({
                     ? (typeof event.delta === "string" ? event.delta : "")
                     : (typeof event.text === "string" ? event.text : "");
                   if (!delta) break;
-                  fullContent = stripResidualModelMarkup(`${fullContent}${delta}`).slice(0, 64_000);
+                  rawContent = `${rawContent}${delta}`.slice(0,64_000);
+                  fullContent = stripResidualModelMarkup(rawContent);
                   const snapshot = fullContent;
                   enqueueCallback(async () => {
                     await onContent?.(snapshot, { reset: false });

@@ -831,3 +831,15 @@ it('an actual provider 503 preserves its safe upstream status instead of disguis
  const h=harness(args=>client.streamChat(args));
  try{await h.update('Can you create an image of sunset');assert.equal(h.documents.length,0);assert.match(h.edits.at(-1),/503/);assert.match(h.edits.at(-1),/upstream service failure/i);assert.doesNotMatch(h.edits.at(-1),/File delivery completed|No selected/);assert.ok(calls<=2);}finally{h.bot.close();}
 });
+it('safe connection errors remain specific and no raw tool names or args appear in progress',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');
+ const h=harness(async args=>{await args.onToolStatus({tools:[{name:'run_virtual_cli private-arg',status:'running'}]});throw new NishAiError('The connection to Nish AI was interrupted. Please try again.',{code:'STREAM_INTERRUPTED'});});
+ try{await h.update('Broo give an sunset image');assert.match(h.edits.at(-1),/connection.*interrupted/);assert.doesNotMatch([...h.sent,...h.edits].join('\n'),/private-arg|run_virtual_cli|reply service is temporarily unavailable/);assert.equal(h.calls.length,1);}finally{h.bot.close();}
+});
+it('specific known AI failure messages survive final Telegram error presentation without raw diagnostics',async()=>{
+ const {NishAiError}=await import('../src/nishAiClient.js');
+ for(const [code,message,retryAfterSeconds] of [['TIMEOUT','The AI request timed out. Please try again.',0],['INVALID_CONTENT_TYPE','The AI returned an unexpected response format.',0],['RATE_LIMITED','Rate limit reached. Wait 12 seconds.',12],['STREAM_ERROR','The stream could not complete; cause is not known.',0]]){
+  const h=harness(async()=>{throw new NishAiError(message,{code,retryAfterSeconds});});
+  try{await h.update('Broo give an sunset image');assert.equal(h.edits.at(-1),message);assert.equal(h.documents.length,0);assert.equal(h.calls.length,1);}finally{h.bot.close();}
+ }
+});

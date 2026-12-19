@@ -453,3 +453,31 @@ or arbitrary nonwhite/shape-count beauty threshold. A real raster regression che
 sky, sun, sea and foreground RGB locations in a known portable composed fixture.
 Full suite 307 passed, 0 failed, 0 skipped; lint/build pass. No live provider design
 quality or original-source diagnosis asserted; deployment still required.
+
+## Give-image intent / streamed tool leakage / error specificity
+Confirmed three client-side issues: give/send/show image verbs were excluded from
+file generation; sanitizing each accumulated *already-sanitized* snapshot lost
+opening tool delimiters and could leak later chunks; broad failure presentation
+flattened known error causes. Added bounded image delivery phrasing (respecting
+saved/instructional/capability/no-file exclusions). Maintain bounded raw content
+with aligned reset/checkpoint state, filter completed/unclosed XML-style protocol
+blocks and JSON tool envelopes before every callback/final answer, and use generic
+progress labels. No tool execution from model prose. Specific safe timeout,
+response-format, rate-limit and connection messages survive Telegram presentation;
+unknown provider stream causes are not invented, and weather qualification stays.
+
+Exact “Broo give an sunset image” regression asserts file-generation guidance in
+outbound request and actual matching inline pin -> sharp -> Telegram PNG multipart,
+with tool markup deltas and arbitrary network SSE boundaries; every captured
+Telegram message excludes protocol/argument markers. Two/three-delta boundary
+and character-by-character client tests also check every content preview, Unicode,
+ordinary JSON, unclosed tags, dedup and following visible prose. Failure tests
+assert no phantom files/replay and preserve distinct messages. First complete run
+exposed two older expectations (raw tool-name progress and weather diagnostics);
+updated progress fixture, kept weather stream-error diagnostic suppression, then
+reran full suite: **314 passed, 0 failed, 0 skipped**, lint/build/diff pass.
+
+No live credentials, authenticated deployment, long-chat outage reproduction or
+original failing sunset SVG was available. Sparse illustration case remains
+unresolved beyond PR69's existing checks; no additional speculative art fixes.
+No promise of outage elimination or complete detection of arbitrary prose leaks.

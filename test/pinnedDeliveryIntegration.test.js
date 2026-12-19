@@ -35,7 +35,7 @@ test('full proposed pin pipeline: SSE -> guarded binary download -> font-backed 
   }finally{bot.close();for(const upload of uploads)upload.buffer.fill(0);}
  }
 });
-test('current upstream inline mediaType pins render sunset as an actual PNG photo without any download URL',async()=>{
+test('exact Broo give an sunset image request generates a photo and no tool fragments leak in a multi-chunk stream',async()=>{
  const id='12345678-1234-4123-8123-123456789abc',uploads=[],receipts=[];
  const telegram=createTelegramClient({botToken:'fixture',fetchImpl:async(url,options)=>{
   if(url.endsWith('/sendPhoto')){const file=options.body.get('photo');uploads.push({name:file.name,type:file.type,bytes:Buffer.from(await file.arrayBuffer())});}
@@ -43,15 +43,16 @@ test('current upstream inline mediaType pins render sunset as an actual PNG phot
   else receipts.push(String(JSON.parse(options.body).text||''));
   return new Response(JSON.stringify({ok:true,result:{message_id:1}}));
  }});
- const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async()=>assert.fail('Inline pins must not invoke network download'),fetchImpl:async()=>new Response([
+ const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async()=>assert.fail('Inline pins must not invoke network download'),fetchImpl:async(_url,init)=>{assert.match(JSON.parse(init.body).messages.at(-1).content,/Generated-file requirements/);const events=[
+  {type:'content',delta:'Preparing <tool_'},{type:'content',delta:'call>{"name":"create_svg_image","arguments":{"private_marker":"never show"}}'},{type:'content',delta:'</tool_call> your illustration.'},
   {type:'artifact',artifact:{id:'unselected',filename:'unselected.txt',mediaType:'text/plain',content:'not selected'}},
   {type:'artifact',artifact:{id,filename:'sunset.svg',mediaType:'image/svg+xml',content:svg}},
   {type:'pinned_files',files:[{id,filename:'sunset.svg',mediaType:'image/svg+xml',byteLength:Buffer.byteLength(svg)}]},
   {type:'content',delta:'Here is sunset.svg'}, {type:'done'}
- ].map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})});
+ ];const wire=events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join('');const encoder=new TextEncoder();const cuts=[wire.slice(0,83),wire.slice(83,201),wire.slice(201)];return new Response(new ReadableStream({pull(controller){if(cuts.length)controller.enqueue(encoder.encode(cuts.shift()));else controller.close();}}),{headers:{'content-type':'text/event-stream'}});}});
  const bot=createBotHandler({config:{streamEditIntervalMs:400},telegram,aiClient:client,rateLimiter:createUserRateLimiter(),concurrencyLimiter:createConcurrencyLimiter()});
  try{
-  await bot.handleUpdate({message:{message_id:1,chat:{id:1,type:'private'},from:{id:1},text:'Can you create an image of sunset'}});
-  assert.equal(uploads.length,1);assert.equal(uploads[0].name,'sunset.png');assert.equal(uploads[0].type,'image/png');assert.equal(uploads[0].bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.match(receipts.at(-1),/Attached: sunset.png/);assert.doesNotMatch(receipts.at(-1),/sunset.svg|No selected/);
+  await bot.handleUpdate({message:{message_id:1,chat:{id:1,type:'private'},from:{id:1},text:'Broo give an sunset image'}});
+  assert.doesNotMatch(receipts.join('\n'),/tool_call|create_svg_image|private_marker|never show|arguments/);assert.equal(uploads.length,1);assert.equal(uploads[0].name,'sunset.png');assert.equal(uploads[0].type,'image/png');assert.equal(uploads[0].bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.match(receipts.at(-1),/Attached: sunset.png/);assert.doesNotMatch(receipts.at(-1),/sunset.svg|No selected/);
  }finally{bot.close();}
 });
