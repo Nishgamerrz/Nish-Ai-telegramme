@@ -418,3 +418,13 @@ SVG by default. Checked upstream read-only: pin tool/event absent; browser store
 PDF route needs account authentication. See PINNED_DELIVERY_AUDIT.md for source
 revision, complete current server deliverable-tool audit and integration gaps.
 No actual deployed pin/Telegram/credential verification or upstream edits.
+
+## PR66 existence and deployed-contract recheck
+Verified PR66 merged as 686c3ce3f5856ef86295c8af1576cedd4f5a0ec9 and prior pin
+implementation tracked in this branch's base; no lost work. Remote upstream main
+and twelve visible ai-chat.js branch versions still lack the proposed pin symbols.
+Deployed TLS/page requests failed; live schema/authentication remain unverified.
+Added actual downloader-to-renderer-to-multipart fixture integration plus stalled
+transfer cancellation/resource/chunk cleanup. No invented new schema or relaxed
+origin/ownership checks. Full suite 300 passed, 0 failed, 0 skipped; lint/build pass.
+See PINNED_DELIVERY_AUDIT.md for exact evidence and the remaining contract blocker.

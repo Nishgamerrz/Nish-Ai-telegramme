@@ -15,3 +15,18 @@ test('pin URLs cannot leak credentials to redirects, other origins, private addr
  for(const config of [{status:302},{type:'text/html'},{body:'longer than metadata'},{body:'x'}])await assert.rejects(()=>downloadPinnedFile(pin,{apiUrl,apiToken:'fixture',resolve:async()=>[{address:'8.8.8.8',family:4}],transport:transport(config)}));
  const controller=new AbortController();controller.abort();await assert.rejects(()=>downloadPinnedFile(pin,{apiUrl,signal:controller.signal,resolve:async()=>{throw new Error('must not resolve');}}));
 });
+test('mid-transfer cancellation rejects and destroys stalled response/request even without transport abort events',async()=>{
+ const controller=new AbortController();let response,request,destroyed=false;
+ const run=downloadPinnedFile(pin,{apiUrl,apiToken:'fixture',signal:controller.signal,resolve:async()=>[{address:'8.8.8.8',family:4}],transport:(_url,_options,callback)=>{
+  request=new EventEmitter();request.destroy=()=>{destroyed=true;};request.end=()=>{response=new PassThrough();response.statusCode=200;response.headers={'content-type':'text/plain'};callback(response);response.write('he');queueMicrotask(()=>controller.abort());};return request;
+ }});
+ await assert.rejects(()=>run,/blocked or unavailable/);assert.equal(response.destroyed,true);assert.equal(destroyed,true);
+});
+test('successful transfer releases transport resources and does not mutate shared incoming chunks',async()=>{
+ const incoming=Buffer.from('hello');let response,destroyed=false;
+ const result=await downloadPinnedFile(pin,{apiUrl,apiToken:'fixture',resolve:async()=>[{address:'8.8.8.8',family:4}],transport:(_url,options,callback)=>{
+  options.lookup('api.example.test',{},(_error,address,family)=>{assert.equal(address,'8.8.8.8');assert.equal(family,4);});
+  const request=new EventEmitter();request.destroy=()=>{destroyed=true;};request.end=()=>{response=new PassThrough();response.statusCode=200;response.headers={'content-type':'text/plain'};callback(response);response.end(incoming);};return request;
+ }});
+ assert.equal(Buffer.from(result.content,'base64').toString(),'hello');assert.equal(incoming.toString(),'hello');assert.equal(response.destroyed,true);assert.equal(destroyed,true);
+});
