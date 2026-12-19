@@ -533,3 +533,25 @@ provider credentials/runtime trace/deployed version was available; genuine SSE
 error and no-artifact provider responses can still occur. The prior current-turn
 contract repair remains present; no new blind retries, file inference from prose,
 fixed-artwork fallback or invented success. Only Telegram repo edited.
+
+## Post-PR73 verification and dependency patch
+Reviewed current-request suffix construction, text handoff metadata/chunk lifecycle,
+artifact/pin selection and current file-intent implementation on the PR73 base.
+Initial clean install/lint/build/full suite: 329 passed, 0 failed, 0 skipped.
+No additional application failure was reproduced in this check; this is not an
+exhaustive correctness proof or a live provider/deployment verification.
+
+`npm audit --omit=dev` reported one moderate advisory for direct dependency
+fflate 0.8.2, GHSA-px8p-9vwx-vf98 (malformed ZIP64 unzipSync infinite loop).
+Updated package range/lock to fflate 0.8.4. Runtime fflate imports use zipSync for
+Office/document generation; unzipSync references are in tests. Upload ZIP reading
+uses a separate implementation. Therefore no claim the advisory caused prior live
+chat/file failures, and no exploit fixture was executed in the bot process.
+
+After patch: clean npm ci, lint (101 JS files), build, full tests **329 passed,
+0 failed, 0 skipped**, git diff --check clean. Both production-only and final
+all-dependency npm audits reported **0 vulnerabilities** at check time. Existing
+DOCX/XLSX/PPTX/ODT/EPUB package parsing and file-generation tests passed against the
+new package. No tool authorization/safety limits removed, no fake success or new
+retries, no upstream repo changes. Production runtime/hosting remains unverified;
+zero current audit findings is not a guarantee of zero security defects.
