@@ -30,3 +30,7 @@ test('successful transfer releases transport resources and does not mutate share
  }});
  assert.equal(Buffer.from(result.content,'base64').toString(),'hello');assert.equal(incoming.toString(),'hello');assert.equal(response.destroyed,true);assert.equal(destroyed,true);
 });
+test('current stored-reference mediaType metadata is normalized for guarded authenticated downloads',async()=>{
+ const {mimeType,...metadata}=pin;
+ const artifact=await downloadPinnedFile({...metadata,mediaType:mimeType},{apiUrl,apiToken:'fixture',resolve:async()=>[{address:'8.8.8.8',family:4}],transport:transport()});assert.equal(artifact.mediaType,'text/plain');assert.equal(Buffer.from(artifact.content,'base64').toString(),'hello');
+});

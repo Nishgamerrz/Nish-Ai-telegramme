@@ -417,3 +417,20 @@ it('pin events cannot download or deliver files on an ordinary no-file turn',asy
  const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async()=>{reads++;throw new Error('must not download');},fetchImpl:async()=>sseResponse([{type:'pinned_files',files:[{id:'x',filename:'x.txt',mimeType:'text/plain',byteLength:1,downloadUrl:'/api/ai-artifacts/x'}]},{type:'content',delta:'Inline answer'},{type:'done'}])});
  const result=await client.streamChat({messages:[{role:'user',content:'Explain trees'}],onPinnedFiles:()=>selected++,onArtifact:()=>artifacts++});assert.equal(reads,0);assert.equal(selected,0);assert.equal(artifacts,0);assert.equal(result.content,'Inline answer');
 });
+it('current upstream pins match inline IDs, names, media types and exact UTF-8/base64 byte lengths',async()=>{
+ for(const mode of ['unicode','base64','missing','id','filename','mediaType','byteLength','conflict','encoding','duplicate']){
+  const artifact={id:'artifact_inline',filename:'notes.txt',mediaType:'text/plain',content:'नमस्ते sunset'};
+  if(mode==='base64'){artifact.content=Buffer.from(artifact.content).toString('base64');artifact.encoding='base64';}
+  const file={id:artifact.id,filename:artifact.filename,mediaType:artifact.mediaType,byteLength:Buffer.byteLength('नमस्ते sunset')};
+  if(['id','filename','mediaType'].includes(mode))file[mode]='wrong';
+  if(mode==='byteLength')file.byteLength++;
+  if(mode==='encoding')artifact.encoding='utf-16';
+  const events=mode==='missing'?[]:[{type:'artifact',artifact}];
+  if(mode==='conflict')events.push({type:'artifact',artifact:{...artifact,content:'different'}});
+  events.push({type:'pinned_files',files:mode==='duplicate'?[file,file]:[file]},{type:'done'});
+  const delivered=[];let errors=0,selections=0;
+  const client=createNishAiClient({apiUrl:'https://api.example.test/chat',apiToken:'fixture',artifactReader:async()=>assert.fail('Must not download missing inline content'),fetchImpl:async()=>sseResponse(events)});
+  await client.streamChat({messages:[{role:'user',content:'Create a txt file'}],fileOutputRequested:true,onPinnedFiles:()=>{selections++;},onArtifact:(a,meta)=>{if(meta?.pinned)delivered.push(a);},onArtifactDeliveryError:()=>{errors++;}});
+  const valid=['unicode','base64','duplicate'].includes(mode);assert.equal(delivered.length,valid?1:0,mode);assert.equal(selections,1);assert.equal(errors>0,!valid,mode);
+ }
+});

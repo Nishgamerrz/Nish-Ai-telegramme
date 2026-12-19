@@ -3,14 +3,23 @@ import {request} from 'node:https';
 import {isIP} from 'node:net';
 import {publicIPv4} from './safeHttp.js';
 import {sanitizeWorkspacePath} from './fileTools.js';
+export function normalizePinnedFile(file){
+ if(!file||typeof file!=='object'||Array.isArray(file))throw new Error('Invalid pin');
+ const mimeType=file.mediaType??file.mimeType;
+ if(file.mediaType&&file.mimeType&&file.mediaType!==file.mimeType)throw new Error('Conflicting MIME');
+ if(typeof file.id!=='string'||!/^[-\w]{1,120}$/.test(file.id)||typeof file.filename!=='string'||file.filename!==sanitizeWorkspacePath(file.filename)||file.filename.length>120||typeof mimeType!=='string'||mimeType.length>120||!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mimeType)||!Number.isSafeInteger(file.byteLength)||file.byteLength<1||file.byteLength>2*1024*1024)throw new Error('Invalid pin');
+ return {...file,mimeType};
+}
 export function validatePinnedFile(file,apiUrl){
+ file=normalizePinnedFile(file);
  const base=new URL(apiUrl);
- if(!file||typeof file!=='object'||typeof file.id!=='string'||!/^[-\w]{1,120}$/.test(file.id)||typeof file.filename!=='string'||file.filename!==sanitizeWorkspacePath(file.filename)||file.filename.length>120||typeof file.mimeType!=='string'||file.mimeType.length>120||!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(file.mimeType)||!Number.isSafeInteger(file.byteLength)||file.byteLength<1||file.byteLength>2*1024*1024||typeof file.downloadUrl!=='string'||file.downloadUrl.length>2048)throw new Error('Invalid pin');
+ if(typeof file.downloadUrl!=='string'||!file.downloadUrl||file.downloadUrl.length>2048)throw new Error('Missing download route');
  const url=new URL(file.downloadUrl,base);
  if(base.protocol!=='https:'||base.username||base.password||url.origin!==base.origin||url.username||url.password||url.hash||url.port||isIP(url.hostname)||url.pathname!==`/api/ai-artifacts/${file.id}`)throw new Error('Untrusted artifact destination');
  return url;
 }
 export async function downloadPinnedFile(file,{apiUrl,apiToken,signal,resolve=lookup,transport=request}={}){
+ file=normalizePinnedFile(file);
  const url=validatePinnedFile(file,apiUrl),controller=new AbortController();
  const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  const timer=setTimeout(abort,8000),chunks=[];

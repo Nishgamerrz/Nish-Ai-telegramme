@@ -1,4 +1,4 @@
-import {downloadPinnedFile,validatePinnedFile} from './pinnedDownloads.js';
+import {downloadPinnedFile,normalizePinnedFile,validatePinnedFile} from './pinnedDownloads.js';
 import {LIVE_DATA_TOOLS} from './liveData.js';
 import {runToolCalls} from './toolScheduler.js';
 import {CLIENT_FILE_TOOLS} from './clientFileTools.js';
@@ -310,7 +310,8 @@ export function createNishAiClient({
     };
 
     let pinnedEventSeen=false;
-    const downloadedPins=new Set();
+    const downloadedPins=new Set(),inlineArtifacts=new Map(),conflictingArtifactIds=new Set();
+    let inlineBytes=0;
     let pinnedBytes=0;
     let continuation = [];
     let clientToolResults = [];
@@ -431,14 +432,23 @@ export function createNishAiClient({
                   if(fileOutputRequested)enqueueCallback(async()=>{
                     if(!pinnedEventSeen){pinnedEventSeen=true;await onPinnedFiles?.();}
                     if(!Array.isArray(event.files)||event.files.length>12){await onArtifactDeliveryError?.();return;}
-                    for(const file of event.files){
+                    for(const rawFile of event.files){
                       masterAbort.signal.throwIfAborted();
                       try{
-                        validatePinnedFile(file,apiUrl);
+                        const file=normalizePinnedFile(rawFile);
                         if(downloadedPins.has(file.id))continue;
                         if(downloadedPins.size>=12||pinnedBytes+file.byteLength>3000000)throw new Error('Pin limit');
                         downloadedPins.add(file.id);pinnedBytes+=file.byteLength;
-                        const artifact=await artifactReader(file,{apiUrl,apiToken,signal:masterAbort.signal});
+                        if(conflictingArtifactIds.has(file.id))throw new Error('Conflicting artifact ID');
+                        const inline=inlineArtifacts.get(file.id);
+                        let artifact;
+                        if(inline){
+                          if(inline.filename!==file.filename||inline.mediaType!==file.mimeType||inline.byteLength!==file.byteLength)throw new Error('Pin metadata mismatch');
+                          artifact=inline.artifact;
+                        }else{
+                          validatePinnedFile(file,apiUrl);
+                          artifact=await artifactReader(file,{apiUrl,apiToken,signal:masterAbort.signal});
+                        }
                         await onArtifact?.(artifact,{pinned:true});
                       }catch{masterAbort.signal.throwIfAborted();await onArtifactDeliveryError?.();}
                     }
@@ -449,7 +459,28 @@ export function createNishAiClient({
                   if (event.artifact && typeof event.artifact.content === "string" &&
                       event.artifact.content.length <= 900_000) {
                     const artifact = event.artifact;
-                    enqueueCallback(() => onArtifact?.(artifact));
+                    enqueueCallback(async()=>{
+                      if(fileOutputRequested&&typeof artifact.id==='string'&&/^[-\w]{1,120}$/.test(artifact.id)){
+                        try{
+                          let bytes;
+                          if(artifact.encoding==='base64'){
+                            bytes=Buffer.from(artifact.content,'base64');
+                            if(bytes.toString('base64')!==artifact.content){bytes.fill(0);throw new Error('Invalid base64');}
+                          }else if(artifact.encoding===undefined)bytes=Buffer.from(artifact.content,'utf8');
+                          else throw new Error('Unsupported encoding');
+                          const byteLength=bytes.length;bytes.fill(0);
+                          normalizePinnedFile({...artifact,byteLength});
+                          if(artifact.size!==undefined&&artifact.size!==byteLength)throw new Error('Size mismatch');
+                          const previous=inlineArtifacts.get(artifact.id);
+                          if(previous&&JSON.stringify(previous.artifact)!==JSON.stringify(artifact))throw new Error('Conflicting artifact');
+                          if(!previous){
+                            if(inlineArtifacts.size>=64||inlineBytes+byteLength>3000000)throw new Error('Cache bound');
+                            inlineArtifacts.set(artifact.id,{artifact,filename:artifact.filename,mediaType:artifact.mediaType,byteLength});inlineBytes+=byteLength;
+                          }
+                        }catch{conflictingArtifactIds.add(artifact.id);inlineArtifacts.delete(artifact.id);}
+                      }
+                      await onArtifact?.(artifact);
+                    });
                   }
                   break;
 
@@ -624,6 +655,7 @@ export function createNishAiClient({
         tools: toolRecords.map(({ name, status, updatedAt }) => ({ name, status, updatedAt })),
       };
     } finally {
+      inlineArtifacts.clear();conflictingArtifactIds.clear();
       clearTimeout(totalTimer);
       callerSignal?.removeEventListener("abort", onCallerAbort);
     }
