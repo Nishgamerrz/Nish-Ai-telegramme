@@ -38,3 +38,6 @@ test('base64 SVG vendor footer is stripped before actual raster/PDF rendering wh
   try{const doc=await PDFDocument.load(pdf.buffer,{updateMetadata:false});assert.equal(doc.getPageCount(),1);assert.equal(doc.getCreator(),'');assert.equal(doc.getProducer(),'');}finally{pdf.buffer.fill(0);}
  }finally{file.buffer.fill(0);}
 });
+test('illustration guidance requests a composed visible sunset without forcing a template or overriding minimal style',()=>{
+ assert.match(GENERATED_FILE_RULE,/sun near the horizon/);assert.match(GENERATED_FILE_RULE,/explicitly minimal/);assert.match(GENERATED_FILE_RULE,/layer order/);assert.match(GENERATED_FILE_RULE,/solid opaque colors/);assert.match(GENERATED_FILE_RULE,/do not claim a visual inspection/i);assert.match(GENERATED_FILE_RULE,/not replace original artwork with a fixed sunset template/);
+});

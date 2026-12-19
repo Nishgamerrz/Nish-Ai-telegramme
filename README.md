@@ -904,3 +904,21 @@ The previous no-event audit describes older revisions. No live authenticated
 SSE/Telegram request was performed here; account-owned stored PDF routes still
 need a compatible authentication context. See
 [the contract/tool audit](docs/PINNED_DELIVERY_AUDIT.md).
+
+### SVG illustration quality and missing fills
+Requested illustrations now carry explicit composition guidance in the existing
+bounded file-generation rule (including continuation rounds): visible subject,
+intentional background/palette, framing and layer order rather than a blank
+canvas or lone wave. A sunset request calls for a visible sun/horizon and coherent
+sky/landscape/light; an explicitly minimal icon or diagram remains minimal.
+This is model guidance, not a fixed artwork template or guaranteed aesthetic score.
+
+SVG validation now rejects undefined local paint/symbol/clip references and
+duplicate IDs before rendering. Missing `url(#sky)` definitions can otherwise
+silently hide shapes in a valid PNG. Forward references to defined IDs and local
+gradients still work; external resources remain forbidden. No generated scene is
+silently repainted, and legitimate whitespace or monochrome art is not rejected.
+The supplied flattened white-and-wave JPEG cannot establish whether its original
+SVG had missing definitions or was simply sparse; no original source was supplied.
+Tests verify representative sunset colors survive actual PNG rendering, not that
+the live provider always produces beautiful artwork. No upstream repo was changed.
