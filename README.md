@@ -922,3 +922,24 @@ The supplied flattened white-and-wave JPEG cannot establish whether its original
 SVG had missing definitions or was simply sparse; no original source was supplied.
 Tests verify representative sunset colors survive actual PNG rendering, not that
 the live provider always produces beautiful artwork. No upstream repo was changed.
+
+### Colloquial image requests, stream privacy and specific failures
+Requests such as “Broo give an sunset image”, “give me an image of sunset” and
+“send me a sunset picture” activate the same bounded file-generation/pin/render
+path as “create an image”. Existing saved-image wording, instructional questions,
+capability questions and no-files constraints do not activate the new matcher.
+This does not expand PDF authorization or turn a greeting into file generation.
+
+Tool-protocol filtering retains bounded raw stream state until complete tool
+blocks can be removed, including partial opening/closing tags and JSON envelopes.
+Ordinary JSON is buffered until its closing brace so a partial tool-arguments
+object cannot leak. Tool envelopes, not ordinary finished JSON, are suppressed.
+User-facing progress is generic rather than exposing internal tool names/args.
+These filters do not execute narrated calls or infer successful tool execution.
+
+Known safe AI errors retain their specific cause/status/cooldown instead of a
+blanket “reply service temporarily unavailable” replacement. A remote stream-error
+event without a trustworthy cause stays an unspecified stream failure; raw remote
+messages are not exposed. Weather failures still explicitly say no current reading
+is confirmed. Actual provider outages/timeouts remain possible; no mutation replay,
+new continuation retry or fake successful file fallback has been added.

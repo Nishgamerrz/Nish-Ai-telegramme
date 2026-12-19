@@ -434,3 +434,32 @@ it('current upstream pins match inline IDs, names, media types and exact UTF-8/b
   const valid=['unicode','base64','duplicate'].includes(mode);assert.equal(delivered.length,valid?1:0,mode);assert.equal(selections,1);assert.equal(errors>0,!valid,mode);
  }
 });
+it('split protocol tool markup never reaches content callbacks and following visible prose survives',async()=>{
+ for(const block of ['<tool_call>{"name":"create_svg_image","arguments":{"private":"hidden"}}</tool_call>','<function_calls><invoke name="create_svg_image">hidden</invoke></function_calls>','<｜DSML｜function_calls><｜DSML｜invoke name="create_svg_image">hidden</｜DSML｜invoke></｜DSML｜function_calls>']){
+  const outputs=[];const client=createNishAiClient({apiUrl:'https://example.test/api',apiToken:'fixture',fetchImpl:async()=>sseResponse([...('Ready. '+block+' Finished. उदय').split('').map(delta=>({type:'content',delta})),{type:'done'}])});
+  const result=await client.streamChat({messages:[{role:'user',content:'hello'}],onContent:value=>outputs.push(value)});
+  for(const value of outputs)assert.doesNotMatch(value,/hidden|create_svg|arguments|invoke|DSML|tool_call/);
+  assert.equal(result.content,'Ready.  Finished. उदय');
+ }
+});
+it('unclosed tool blocks remain hidden at end of stream',async()=>{
+ const client=createNishAiClient({apiUrl:'https://example.test/api',apiToken:'fixture',fetchImpl:async()=>sseResponse([{type:'content',delta:'Hello <tool_call>{"name":"private tool"}'},{type:'done'}])});
+ const result=await client.streamChat({messages:[{role:'user',content:'hello'}]});assert.equal(result.content,'Hello');
+});
+it('streamed JSON tool envelopes are private, ordinary JSON and Unicode survive',async()=>{
+ for(const block of ['{"name":"run_virtual_cli","arguments":{"command":"hidden"}}','{"tool_calls":[{"function":{"name":"private","arguments":"hidden"}}]}']){
+  const outputs=[];const client=createNishAiClient({apiUrl:'https://example.test/api',apiToken:'fixture',fetchImpl:async()=>sseResponse([...('Hello '+block+' {"city":"दिल्ली"}').split('').map(delta=>({type:'content',delta})),{type:'done'}])});
+  const result=await client.streamChat({messages:[{role:'user',content:'hello'}],onContent:value=>outputs.push(value)});
+  for(const value of outputs)assert.doesNotMatch(value,/hidden|arguments|run_virtual_cli|tool_calls|private/);
+  assert.equal(result.content,'Hello  {"city":"दिल्ली"}');
+ }
+});
+it('two and three delta boundaries hide partial opening tags, args, and closing tags in every preview',async()=>{
+ const protocol='<tool_call>{"name":"run_virtual_cli","arguments":{"hidden":"secret"}}</tool_call>';
+ for(const cuts of [[5],[3,protocol.length-4]]){
+  let offset=0;const deltas=[];for(const cut of [...cuts,protocol.length]){deltas.push(protocol.slice(offset,cut));offset=cut;}
+  const previews=[];const ai=createNishAiClient({apiUrl:'https://example.test/api',apiToken:'fixture',fetchImpl:async()=>sseResponse([{type:'content',delta:'Hello '},...deltas.map(delta=>({type:'content',delta})),{type:'content',delta:'world'},{type:'done'}])});
+  const result=await ai.streamChat({messages:[{role:'user',content:'hello'}],onContent:text=>previews.push(text)});
+  for(const text of previews)assert.doesNotMatch(text,/[<>]|tool_|arguments|hidden|secret|run_virtual_cli/);assert.equal(result.content,'Hello world');
+ }
+});

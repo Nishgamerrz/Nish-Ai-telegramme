@@ -76,3 +76,7 @@ test('inline-only, no-file and explanatory questions never authorize artifacts',
   const p=telegramOutputPolicy(text);assert.ok(p.pdf||p.files,text);
  }
 });
+test('colloquial give/send/show image requests enable generation, but reading, saved files and no-files do not',()=>{
+ for(const text of ['Broo give an sunset image','Broo give a sunset image','give me an image of sunset','send me a sunset picture','show a sunset illustration'])assert.equal(telegramOutputPolicy(text).files,true,text);
+ for(const text of ['Explain how to give an image','Read this image','give me the saved image','give me a sunset image, no files','What can you do with images?'])assert.equal(telegramOutputPolicy(text).files,false,text);
+});
