@@ -555,3 +555,16 @@ DOCX/XLSX/PPTX/ODT/EPUB package parsing and file-generation tests passed against
 new package. No tool authorization/safety limits removed, no fake success or new
 retries, no upstream repo changes. Production runtime/hosting remains unverified;
 zero current audit findings is not a guarantee of zero security defects.
+
+## User-scoped server/client failure attribution check
+No runtime changes. Added FILE_FAILURE_ATTRIBUTION.md and matrix regressions for
+seven positive same-chat file requests (including 2-byte he text), four distinct
+upstream-response/selection cases and five mixed circle/failure/icon/TXT turns.
+Current matcher, request suffix, pin bytes and rendering accept all positive
+fixtures; no stuck failure cooldown or replay. Explicit SSE errors before bytes
+remain STREAM_ERROR, not text-only no-artifact receipt; errors after valid pins
+preserve actual delivery. No evidence for weakening validation or changing image
+complexity policy. Server post-tool synthesis issue is consistent with the error
+pattern, not established as cause of all live receipts. Search-plus-file issue
+left to parallel upstream investigation, no upstream edits. Targeted 3/0/0; full
+332/0/0; lint/build/diff pass. No authenticated live deployment trace available.
